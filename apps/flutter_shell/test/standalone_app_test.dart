@@ -1,0 +1,172 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:farmfinder_app/src/app.dart';
+import 'package:farmfinder_app/src/serverless/client.dart';
+
+class _MemoryVault implements SessionVault {
+  final Map<String, String> store = {};
+  @override
+  Future<String?> read(String key) async => store[key];
+  @override
+  Future<void> write(String key, String value) async => store[key] = value;
+  @override
+  Future<void> delete(String key) async => store.remove(key);
+}
+
+class _StubClient extends AppsScriptPlatformClient {
+  _StubClient({required this.role})
+      : super(Uri.parse('https://script.google.com/macros/s/shared-api/exec'));
+
+  final String role;
+  final List<String> actions = [];
+  bool approved = false;
+
+  @override
+  Future<Map<String, dynamic>> call(
+    String action, {
+    Map<String, dynamic>? params,
+    bool authenticated = true,
+  }) async {
+    actions.add(action);
+    switch (action) {
+      case 'auth.start':
+        return {
+          'deviceCode': 'a' * 64,
+          'userCode': '42',
+          'verificationUrl':
+              'https://script.google.com/macros/s/shared-login/exec?device=${'a' * 64}',
+          'expiresAt': DateTime.now().add(const Duration(minutes: 5)).millisecondsSinceEpoch,
+        };
+      case 'auth.poll':
+        if (!approved) return {'status': 'pending'};
+        return {
+          'status': 'approved',
+          'token': 'b' * 64,
+          'user': _userPayload(),
+        };
+      case 'auth.me':
+        return {'user': _userPayload()};
+      case 'auth.logout':
+        return {'ok': true};
+      case 'farmfinder.config':
+        return {
+          'googleSheetId': '1AutoManagedSheetId_1234567890abcdef',
+          'googleSheetTab': '탐색결과',
+          'sheetUrl':
+              'https://docs.google.com/spreadsheets/d/1AutoManagedSheetId_1234567890abcdef/edit',
+          'geminiModel': 'gemini-4-hydrogen',
+          'groqModel': 'openai/gpt-oss-20b',
+          'webhookConfigured': false,
+          'managedSheetConfigured': true,
+          'canWrite': role != 'viewer',
+          'envStatus': {
+            'gemini': true,
+            'groq': true,
+            'naver': true,
+            'serper': false,
+            'tavily': true,
+            'duckduckgo': true,
+            'searxng': false,
+            'gap': true,
+            'juso': true,
+            'sheets': true,
+          },
+        };
+      default:
+        return {};
+    }
+  }
+
+  Map<String, dynamic> _userPayload() {
+    final perms = switch (role) {
+      'owner' => ['erp.read', 'records.writeOwn', 'staff.manage', 'staff.manageAdmins'],
+      'admin' => ['erp.read', 'records.writeOwn', 'staff.manage'],
+      'member' => ['erp.read', 'records.writeOwn'],
+      _ => ['erp.read'],
+    };
+    return {
+      'email': '$role@hangyeolseed.com',
+      'name': '테스트 $role',
+      'role': role,
+      'active': true,
+      'permissions': perms,
+    };
+  }
+}
+
+void main() {
+  test('standalone client uses dedicated farmfinder.session storageKey prefix', () {
+    final client = AppsScriptPlatformClient(
+      Uri.parse('https://script.google.com/macros/s/shared-api/exec'),
+    );
+    addTearDown(client.close);
+    expect(client.storageKey, startsWith('farmfinder.session.'));
+  });
+
+  testWidgets('Google device login restores directly into FarmFinder workspace and supports logout',
+      (tester) async {
+    final client = _StubClient(role: 'admin');
+    final vault = _MemoryVault();
+    Uri? openedUrl;
+
+    await tester.pumpWidget(
+      FarmFinderApp(
+        apiUrl: client.url.toString(),
+        client: client,
+        vault: vault,
+        launch: (uri) async {
+          openedUrl = uri;
+          return true;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('FarmFinder 로그인'), findsOneWidget);
+    expect(find.byKey(const Key('google-login')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('google-login')));
+    await tester.pumpAndSettle();
+
+    expect(openedUrl?.host, 'accounts.google.com');
+    expect(find.byKey(const Key('login-match-code')), findsOneWidget);
+    expect(find.text('42'), findsOneWidget);
+
+    client.approved = true;
+    await tester.tap(find.text('로그인 확인'));
+    await tester.pumpAndSettle();
+
+    expect(vault.store[client.storageKey], 'b' * 64);
+    expect(find.text('admin@hangyeolseed.com · 관리자'), findsOneWidget);
+    expect(find.byKey(const Key('open-farmfinder-settings')), findsOneWidget);
+    expect(find.byKey(const Key('ff-region')), findsOneWidget);
+    expect(find.byKey(const Key('ff-discover-btn')), findsOneWidget);
+
+    await tester.tap(find.byTooltip('로그아웃'));
+    await tester.pumpAndSettle();
+
+    expect(vault.store.containsKey(client.storageKey), isFalse);
+    expect(find.text('FarmFinder 로그인'), findsOneWidget);
+  });
+
+  testWidgets('viewer session hides admin settings button and opens read-only FarmFinder',
+      (tester) async {
+    final client = _StubClient(role: 'viewer');
+    final vault = _MemoryVault()..store[client.storageKey] = 'c' * 64;
+
+    await tester.pumpWidget(
+      FarmFinderApp(
+        apiUrl: client.url.toString(),
+        client: client,
+        vault: vault,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('viewer@hangyeolseed.com · 조회자'), findsOneWidget);
+    expect(find.byKey(const Key('open-farmfinder-settings')), findsNothing);
+    expect(find.byKey(const Key('ff-region')), findsOneWidget);
+    final discoverBtn = tester.widget<FilledButton>(find.byKey(const Key('ff-discover-btn')));
+    expect(discoverBtn.onPressed, isNull);
+  });
+}

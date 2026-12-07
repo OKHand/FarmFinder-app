@@ -1,0 +1,29 @@
+name: Flutter checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          channel: stable
+          cache: true
+          cache-key: flutter-${{ runner.os }}-${{ hashFiles('.flutter-version') }}
+          pub-cache-key: pub-${{ runner.os }}-${{ hashFiles('.flutter-version', 'apps/flutter_shell/pubspec.yaml') }}
+      - name: Install dependencies, analyze, and test
+        working-directory: apps/flutter_shell
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub --timeout 2m

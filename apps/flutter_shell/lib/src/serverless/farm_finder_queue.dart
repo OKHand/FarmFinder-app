@@ -1,0 +1,652 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'client.dart';
+
+enum FarmFinderJobType { discover, trace }
+
+enum FarmFinderJobStatus { queued, running, done, error, cancelled }
+
+String formatFarmFinderDuration(int ms) {
+  if (ms < 1000) {
+    final tenths = (ms / 100).floor().clamp(1, 9);
+    return '0.$tenths초';
+  }
+  return '${ms ~/ 1000}초';
+}
+
+class FarmFinderLiveStep {
+  FarmFinderLiveStep({required this.title, required this.detail});
+
+  final String title;
+  final String detail;
+  int durationMs = 0;
+  bool expanded = false;
+}
+
+class FarmFinderQueueItem {
+  FarmFinderQueueItem({
+    required this.id,
+    required this.type,
+    required this.title,
+    required Map<String, dynamic> params,
+    DateTime? createdAt,
+  })  : params = Map<String, dynamic>.from(params)..['jobId'] = id,
+        createdAt = createdAt ?? DateTime.now();
+
+  final String id;
+  final FarmFinderJobType type;
+  final String title;
+  final Map<String, dynamic> params;
+  final DateTime createdAt;
+
+  FarmFinderJobStatus status = FarmFinderJobStatus.queued;
+  DateTime? startedAt;
+  DateTime? finishedAt;
+  int elapsedMs = 0;
+  Map<String, dynamic>? result;
+  String errorMessage = '';
+
+  bool get forceRefresh => params['forceRefresh'] == true;
+  int get searchCount =>
+      params['searchCount'] is num ? (params['searchCount'] as num).toInt() : 4;
+  String get stageLabel => type == FarmFinderJobType.discover ? '1단계' : '2단계';
+}
+
+class _JobSkippedSignal implements Exception {
+  const _JobSkippedSignal();
+}
+
+class _JobDisposedSignal implements Exception {
+  const _JobDisposedSignal();
+}
+
+class FarmFinderQueueController extends ChangeNotifier {
+  FarmFinderQueueController({
+    required this.client,
+    required this.onAuthError,
+    this.onItemCompleted,
+    this.onItemFailed,
+    this.cooldown = const Duration(milliseconds: 1200),
+    this.skipCooldown = const Duration(milliseconds: 2500),
+    this.pollInterval = const Duration(milliseconds: 1200),
+    this.tickInterval = const Duration(milliseconds: 100),
+  });
+
+  final AppsScriptPlatformClient client;
+  final Future<void> Function(Object error) onAuthError;
+  final void Function(FarmFinderQueueItem item, bool wasFollowed)?
+      onItemCompleted;
+  final void Function(FarmFinderQueueItem item, Object error)? onItemFailed;
+  final Duration cooldown;
+  final Duration skipCooldown;
+  final Duration pollInterval;
+  final Duration tickInterval;
+
+  static const _discThresholds = [0, 700, 2800, 4800];
+  static const _traceThresholds = [0, 800, 2400, 4200, 6500];
+  static const _authErrorCodes = {
+    'AUTH_REQUIRED',
+    'SESSION_EXPIRED',
+    'ACCESS_DENIED',
+    'IDENTITY_CHANGED',
+  };
+
+  final List<FarmFinderQueueItem> _items = [];
+  int _seq = 0;
+  int _activeRunToken = 0;
+  bool _draining = false;
+  bool _disposed = false;
+  bool _pausedWhileBusy = false;
+  bool _cooldownPending = false;
+  bool _lastWasSkipped = false;
+  String? _followJobId;
+
+  Timer? _tickTimer;
+  Timer? _pollTimer;
+  bool _polling = false;
+  bool _useServerProgress = false;
+  DateTime? _startedAt;
+  List<FarmFinderLiveStep> _liveSteps = [];
+  List<int> _thresholds = _discThresholds;
+  int _activeStep = 0;
+  int _elapsedMs = 0;
+  int _stepStartMs = 0;
+  Completer<Map<String, dynamic>>? _activeDoneCompleter;
+
+  List<FarmFinderQueueItem> get items =>
+      List<FarmFinderQueueItem>.unmodifiable(_items);
+
+  FarmFinderQueueItem? get runningItem {
+    for (final it in _items) {
+      if (it.status == FarmFinderJobStatus.running) return it;
+    }
+    return null;
+  }
+
+  bool get isBusy => _draining || runningItem != null;
+
+  int get queuedCount =>
+      _items.where((it) => it.status == FarmFinderJobStatus.queued).length;
+
+  int get doneCount =>
+      _items.where((it) => it.status == FarmFinderJobStatus.done).length;
+
+  int get failedCount =>
+      _items.where((it) => it.status == FarmFinderJobStatus.error).length;
+
+  int get finishedCount => _items
+      .where(
+        (it) =>
+            it.status == FarmFinderJobStatus.done ||
+            it.status == FarmFinderJobStatus.error ||
+            it.status == FarmFinderJobStatus.cancelled,
+      )
+      .length;
+
+  List<FarmFinderLiveStep> get liveSteps =>
+      List<FarmFinderLiveStep>.unmodifiable(_liveSteps);
+
+  int get activeStep => _activeStep;
+  int get elapsedMs => _elapsedMs;
+  String? get followJobId => _followJobId;
+
+  String _nextJobId(FarmFinderJobType type) {
+    final prefix = type == FarmFinderJobType.discover ? 'd' : 't';
+    return '${prefix}_${DateTime.now().millisecondsSinceEpoch}_${++_seq}';
+  }
+
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  FarmFinderQueueItem enqueue({
+    required FarmFinderJobType type,
+    required String title,
+    required Map<String, dynamic> params,
+  }) {
+    final id = _nextJobId(type);
+    final item = FarmFinderQueueItem(
+      id: id,
+      type: type,
+      title: title,
+      params: params,
+    );
+    final wasIdle = !_draining && runningItem == null;
+    if (wasIdle) {
+      _followJobId = item.id;
+    }
+    _items.add(item);
+    _safeNotify();
+    if (!_draining) {
+      unawaited(_drainQueue());
+    }
+    return item;
+  }
+
+  bool removeItem(String id) {
+    final idx = _items.indexWhere((it) => it.id == id);
+    if (idx < 0 || _items[idx].status == FarmFinderJobStatus.running) {
+      return false;
+    }
+    _items.removeAt(idx);
+    _safeNotify();
+    return true;
+  }
+
+  void clearFinished() {
+    final before = _items.length;
+    _items.removeWhere(
+      (it) =>
+          it.status == FarmFinderJobStatus.done ||
+          it.status == FarmFinderJobStatus.error ||
+          it.status == FarmFinderJobStatus.cancelled,
+    );
+    if (_items.length != before) {
+      _safeNotify();
+    }
+  }
+
+  bool skipCurrent() {
+    final current = runningItem;
+    if (current == null) return false;
+    _activeRunToken++;
+    _stopProgress();
+    current.status = FarmFinderJobStatus.cancelled;
+    current.finishedAt = DateTime.now();
+    current.elapsedMs = _elapsedMs;
+    current.errorMessage = '사용자가 중단함';
+    _lastWasSkipped = true;
+    final completer = _activeDoneCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.completeError(const _JobSkippedSignal());
+    }
+    _safeNotify();
+    return true;
+  }
+
+  bool retryItem(String id) {
+    final idx = _items.indexWhere((it) => it.id == id);
+    if (idx < 0) return false;
+    final item = _items[idx];
+    if (item.status != FarmFinderJobStatus.error &&
+        item.status != FarmFinderJobStatus.cancelled) {
+      return false;
+    }
+    item.status = FarmFinderJobStatus.queued;
+    item.errorMessage = '';
+    item.result = null;
+    item.startedAt = null;
+    item.finishedAt = null;
+    item.elapsedMs = 0;
+    item.params['jobId'] = _nextJobId(item.type);
+    final wasIdle = !_draining && runningItem == null;
+    if (wasIdle) {
+      _followJobId = item.id;
+    }
+    _safeNotify();
+    if (!_draining) {
+      unawaited(_drainQueue());
+    }
+    return true;
+  }
+
+  void toggleStepExpanded(int index) {
+    if (index < 0 || index >= _liveSteps.length) return;
+    _liveSteps[index].expanded = !_liveSteps[index].expanded;
+    _safeNotify();
+  }
+
+  void markPausedWhileBusy() {
+    if (isBusy) _pausedWhileBusy = true;
+  }
+
+  void syncElapsed() {
+    _syncElapsed();
+  }
+
+  FarmFinderQueueItem? _nextQueuedItem() {
+    for (final it in _items) {
+      if (it.status == FarmFinderJobStatus.queued) return it;
+    }
+    return null;
+  }
+
+  bool _hasQueuedItems() => _nextQueuedItem() != null;
+
+  List<FarmFinderLiveStep> _buildServerSteps(
+    Map<String, dynamic> prog,
+    int totalElapsedMs, {
+    List<FarmFinderLiveStep> previous = const [],
+  }) {
+    final rawSteps = prog['steps'] as List? ?? const [];
+    final out = <FarmFinderLiveStep>[];
+    var usedMs = 0;
+    for (final raw in rawSteps) {
+      if (raw is! Map) continue;
+      final title = '${raw['toolLabel'] ?? raw['toolName'] ?? ''}'.trim();
+      final q = '${raw['querySummary'] ?? ''}'.trim();
+      final f = '${raw['findingsSummary'] ?? ''}'.trim();
+      final dMs =
+          raw['durationMs'] is num ? (raw['durationMs'] as num).toInt() : 0;
+      usedMs += dMs;
+      final detail = [
+        if (q.isNotEmpty) '질의: $q',
+        if (f.isNotEmpty) '결과: $f',
+      ].join('\n');
+      final resolvedTitle = title.isEmpty ? '단계 ${out.length + 1}' : title;
+      final st = FarmFinderLiveStep(title: resolvedTitle, detail: detail);
+      st.durationMs = dMs;
+      final idx = out.length;
+      st.expanded =
+          (idx < previous.length && previous[idx].title == resolvedTitle)
+              ? previous[idx].expanded
+              : false;
+      out.add(st);
+    }
+    final activeLabel = '${prog['activeLabel'] ?? ''}'.trim();
+    final activeDetail = '${prog['activeDetail'] ?? ''}'.trim();
+    if (activeLabel.isNotEmpty) {
+      final active = FarmFinderLiveStep(
+        title: activeLabel,
+        detail: activeDetail.isEmpty ? '진행 중…' : activeDetail,
+      );
+      active.durationMs = (totalElapsedMs - usedMs).clamp(0, 600000);
+      final idx = out.length;
+      active.expanded =
+          (idx < previous.length && previous[idx].title == activeLabel)
+              ? previous[idx].expanded
+              : true;
+      out.add(active);
+    }
+    return out;
+  }
+
+  void _startProgress(FarmFinderQueueItem item, int runToken) {
+    _tickTimer?.cancel();
+    _pollTimer?.cancel();
+    _polling = false;
+    _useServerProgress = false;
+    final count = item.searchCount;
+    if (item.type == FarmFinderJobType.discover) {
+      final region = '${item.params['region'] ?? ''}'.trim();
+      final crop = '${item.params['cropItem'] ?? ''}'.trim();
+      _thresholds = _discThresholds;
+      _liveSteps = [
+        FarmFinderLiveStep(
+          title: '검색 조건 · 키워드 준비',
+          detail: '$region · $crop · 최대 $count회 검색',
+        ),
+        FarmFinderLiveStep(
+          title: '웹 · 뉴스 검색',
+          detail: 'Google 뉴스 RSS · Tavily · 네이버 등 최대 $count회 탐색 중',
+        ),
+        FarmFinderLiveStep(
+          title: 'GAP 공식 인증 대조',
+          detail: '국립농산물품질관리원 GAP 인증 조직·품목 조회 중',
+        ),
+        FarmFinderLiveStep(
+          title: 'AI 분석 · 대표 조직 정리',
+          detail: '수집된 근거를 중복 없이 대표 조직·농가로 정리 중',
+        ),
+      ];
+    } else {
+      _thresholds = _traceThresholds;
+      _liveSteps = [
+        FarmFinderLiveStep(
+          title: '추적 대상 · GAP 공식 대조',
+          detail: '${item.title} · 최대 $count회 검색',
+        ),
+        FarmFinderLiveStep(
+          title: '웹 · 뉴스 · 네이버 추적',
+          detail: '주소·연락처 단서가 포함된 기사 및 웹 문서 수집 중',
+        ),
+        FarmFinderLiveStep(
+          title: '웹페이지 본문 추출 · 단서 수집',
+          detail: '수집된 URL 본문에서 대표자·법인·주소 단서 추출 중',
+        ),
+        FarmFinderLiveStep(
+          title: '꼬리물기 재검색 · 주소 검증',
+          detail: '부족한 주소·연락처를 새 단서로 재검색 및 도로명 API 검증 중',
+        ),
+        FarmFinderLiveStep(
+          title: 'AI 교차 검증 · 후보 정리',
+          detail: '공공기관 주소 제외 및 최종 후보 정리 중',
+        ),
+      ];
+    }
+    _liveSteps[0].expanded = true;
+    _activeStep = 0;
+    _elapsedMs = 0;
+    _stepStartMs = 0;
+    _startedAt = DateTime.now();
+    _tickTimer = Timer.periodic(tickInterval, (_) => _syncElapsed());
+    _pollTimer = Timer.periodic(
+      pollInterval,
+      (_) => unawaited(_pollServerProgress(item, runToken)),
+    );
+  }
+
+  void _stopProgress() {
+    _tickTimer?.cancel();
+    _tickTimer = null;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _polling = false;
+    _startedAt = null;
+  }
+
+  void _syncElapsed() {
+    if (_disposed || _startedAt == null || _liveSteps.isEmpty) return;
+    if (runningItem == null) return;
+    final prevTotal = formatFarmFinderDuration(_elapsedMs);
+    final prevStep =
+        formatFarmFinderDuration(_liveSteps[_activeStep].durationMs);
+    final prevActive = _activeStep;
+    _elapsedMs =
+        DateTime.now().difference(_startedAt!).inMilliseconds.clamp(0, 600000);
+    if (_useServerProgress) {
+      var doneMs = 0;
+      for (var i = 0; i < _activeStep; i++) {
+        doneMs += _liveSteps[i].durationMs;
+      }
+      _liveSteps[_activeStep].durationMs =
+          (_elapsedMs - doneMs).clamp(0, 600000);
+      if (formatFarmFinderDuration(_elapsedMs) != prevTotal ||
+          formatFarmFinderDuration(_liveSteps[_activeStep].durationMs) !=
+              prevStep) {
+        _safeNotify();
+      }
+      return;
+    }
+    var nextActive = _activeStep;
+    while (nextActive + 1 < _thresholds.length &&
+        _elapsedMs >= _thresholds[nextActive + 1]) {
+      _liveSteps[nextActive].durationMs =
+          (_thresholds[nextActive + 1] - _stepStartMs).clamp(0, 600000);
+      _liveSteps[nextActive].expanded = false;
+      nextActive++;
+      _stepStartMs = _thresholds[nextActive];
+      _liveSteps[nextActive].expanded = true;
+    }
+    _activeStep = nextActive;
+    _liveSteps[_activeStep].durationMs =
+        (_elapsedMs - _stepStartMs).clamp(0, 600000);
+    if (nextActive != prevActive ||
+        formatFarmFinderDuration(_elapsedMs) != prevTotal ||
+        formatFarmFinderDuration(_liveSteps[_activeStep].durationMs) !=
+            prevStep) {
+      _safeNotify();
+    }
+  }
+
+  Future<void> _pollServerProgress(
+    FarmFinderQueueItem item,
+    int runToken,
+  ) async {
+    if (_disposed ||
+        runToken != _activeRunToken ||
+        _polling ||
+        item.status != FarmFinderJobStatus.running) {
+      return;
+    }
+    final jobId = '${item.params['jobId'] ?? item.id}'.trim();
+    if (jobId.isEmpty) return;
+    _polling = true;
+    try {
+      final prog = await client.call(
+        'farmfinder.progress',
+        params: {'jobId': jobId},
+      );
+      if (_disposed ||
+          runToken != _activeRunToken ||
+          item.status != FarmFinderJobStatus.running) {
+        return;
+      }
+      final status = '${prog['status'] ?? ''}';
+      if (status != 'running' && status != 'done') return;
+      final steps = _buildServerSteps(prog, _elapsedMs, previous: _liveSteps);
+      if (steps.isEmpty) return;
+      _useServerProgress = true;
+      _liveSteps = steps;
+      _activeStep = steps.length - 1;
+      _safeNotify();
+    } catch (_) {
+      // 폴링 실패 시 기존 추정 타이머 표시를 유지
+    } finally {
+      _polling = false;
+    }
+  }
+
+  Future<Map<String, dynamic>> _callWithResumeRetry(
+    FarmFinderQueueItem item,
+    int runToken,
+  ) async {
+    _pausedWhileBusy = false;
+    final action = item.type == FarmFinderJobType.discover
+        ? 'farmfinder.discover'
+        : 'farmfinder.trace';
+    try {
+      return await client.call(action, params: item.params);
+    } on PlatformAuthFailure catch (e) {
+      if (_disposed) throw const _JobDisposedSignal();
+      if (runToken != _activeRunToken) throw const _JobSkippedSignal();
+      if (e.code == 'CONNECTION_FAILED') {
+        final jobId = '${item.params['jobId'] ?? ''}'.trim();
+        if (jobId.isNotEmpty) {
+          Map<String, dynamic>? partial;
+          for (var attempt = 0; attempt < 2; attempt++) {
+            try {
+              final prog = await client.call(
+                'farmfinder.progress',
+                params: {'jobId': jobId, 'includeResult': true},
+              );
+              if (_disposed) throw const _JobDisposedSignal();
+              if (runToken != _activeRunToken) throw const _JobSkippedSignal();
+              if (prog['finalResult'] is Map) {
+                return Map<String, dynamic>.from(prog['finalResult'] as Map);
+              }
+              if (prog['partialResult'] is Map) {
+                partial =
+                    Map<String, dynamic>.from(prog['partialResult'] as Map);
+              }
+              if (prog['status'] == 'running' && attempt == 0) {
+                await Future<void>.delayed(const Duration(seconds: 2));
+                if (_disposed) throw const _JobDisposedSignal();
+                if (runToken != _activeRunToken) {
+                  throw const _JobSkippedSignal();
+                }
+                continue;
+              }
+            } on _JobSkippedSignal {
+              rethrow;
+            } on _JobDisposedSignal {
+              rethrow;
+            } catch (_) {
+              break;
+            }
+          }
+          if (partial != null) return partial;
+        }
+        if (_pausedWhileBusy) {
+          _pausedWhileBusy = false;
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          if (_disposed) throw const _JobDisposedSignal();
+          if (runToken != _activeRunToken) throw const _JobSkippedSignal();
+          // 백그라운드 전환 중 소켓이 끊겨도 서버에서 이미 완료·캐시된 결과를 안전하게 회수
+          final retryParams = Map<String, dynamic>.from(item.params)
+            ..['forceRefresh'] = false;
+          return await client.call(action, params: retryParams);
+        }
+      }
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> _runItemCancellable(
+    FarmFinderQueueItem item,
+    int runToken,
+  ) {
+    final completer = Completer<Map<String, dynamic>>();
+    _activeDoneCompleter = completer;
+    _callWithResumeRetry(item, runToken).then(
+      (res) {
+        if (!completer.isCompleted) completer.complete(res);
+      },
+      onError: (Object error, StackTrace st) {
+        if (!completer.isCompleted) completer.completeError(error, st);
+      },
+    );
+    return completer.future;
+  }
+
+  Future<void> _drainQueue() async {
+    if (_draining || _disposed) return;
+    _draining = true;
+    try {
+      while (!_disposed) {
+        final next = _nextQueuedItem();
+        if (next == null) break;
+
+        if (_cooldownPending) {
+          final waitDuration = _lastWasSkipped ? skipCooldown : cooldown;
+          _lastWasSkipped = false;
+          _cooldownPending = false;
+          if (waitDuration > Duration.zero) {
+            await Future<void>.delayed(waitDuration);
+            if (_disposed) break;
+          }
+          continue;
+        }
+
+        final runToken = ++_activeRunToken;
+        next.status = FarmFinderJobStatus.running;
+        next.startedAt = DateTime.now();
+        next.finishedAt = null;
+        next.elapsedMs = 0;
+        next.errorMessage = '';
+        next.result = null;
+        _startProgress(next, runToken);
+        _safeNotify();
+
+        try {
+          final res = await _runItemCancellable(next, runToken);
+          if (_disposed) break;
+          if (runToken != _activeRunToken) continue;
+          _stopProgress();
+          next.status = FarmFinderJobStatus.done;
+          next.finishedAt = DateTime.now();
+          next.elapsedMs = _elapsedMs;
+          next.result = res;
+          next.errorMessage = '';
+          final wasFollowed = _followJobId == next.id;
+          _safeNotify();
+          onItemCompleted?.call(next, wasFollowed);
+        } on _JobSkippedSignal {
+          // skipCurrent() 이미 상태/사유/_lastWasSkipped 갱신 완료
+        } on _JobDisposedSignal {
+          break;
+        } catch (e) {
+          if (_disposed) break;
+          if (runToken != _activeRunToken) continue;
+          _stopProgress();
+          next.status = FarmFinderJobStatus.error;
+          next.finishedAt = DateTime.now();
+          next.elapsedMs = _elapsedMs;
+          next.errorMessage =
+              e is PlatformAuthFailure ? e.message : '요청을 처리하지 못했습니다.';
+          _safeNotify();
+          onItemFailed?.call(next, e);
+          if (e is PlatformAuthFailure && _authErrorCodes.contains(e.code)) {
+            await onAuthError(e);
+            break;
+          }
+        } finally {
+          _activeDoneCompleter = null;
+        }
+
+        if (_hasQueuedItems()) {
+          _cooldownPending = true;
+        }
+      }
+    } finally {
+      _stopProgress();
+      _draining = false;
+      _cooldownPending = false;
+      _lastWasSkipped = false;
+      _safeNotify();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _activeRunToken++;
+    _stopProgress();
+    final completer = _activeDoneCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.completeError(const _JobDisposedSignal());
+    }
+    _activeDoneCompleter = null;
+    super.dispose();
+  }
+}

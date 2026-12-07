@@ -1,0 +1,15 @@
+.DS_Store
+*.log
+config/online.json
+apps/flutter_shell/.dart_tool/
+apps/flutter_shell/pubspec.lock
+apps/flutter_shell/.flutter-plugins
+apps/flutter_shell/.flutter-plugins-dependencies
+apps/flutter_shell/.metadata
+apps/flutter_shell/build/
+apps/flutter_shell/android/
+apps/flutter_shell/windows/
+apps/flutter_shell/linux/
+apps/flutter_shell/macos/
+apps/flutter_shell/ios/
+apps/flutter_shell/web/

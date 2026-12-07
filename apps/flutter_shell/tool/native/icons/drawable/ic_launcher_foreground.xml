@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle inner lens tint -->
+    <path
+        android:fillColor="#1E7B6B"
+        android:fillAlpha="0.55"
+        android:pathData="M48,29 A19,19 0 1,1 47.99,29 Z" />
+    <!-- Sprout leaf inside lens -->
+    <path
+        android:fillColor="#8AF2B7"
+        android:pathData="M43,54 C39,44 48,36 58,37 C58,47 51,56 43,54 Z" />
+    <path
+        android:strokeColor="#125B50"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M43,54 C47,49 51,45 55,41" />
+    <!-- Magnifying glass rim -->
+    <path
+        android:strokeColor="#F4FFF9"
+        android:strokeWidth="5.4"
+        android:pathData="M48,28 A20,20 0 1,1 47.99,28 Z" />
+    <!-- Magnifying glass handle -->
+    <path
+        android:strokeColor="#F4FFF9"
+        android:strokeWidth="6.4"
+        android:strokeLineCap="round"
+        android:pathData="M62.5,62.5 L76,76" />
+</vector>

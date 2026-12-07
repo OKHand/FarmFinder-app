@@ -1,0 +1,249 @@
+name: Build FarmFinder packages
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build
+        type: choice
+        options: [both, android, windows]
+        default: both
+        required: true
+      publish_release:
+        description: Publish artifacts to GitHub Releases
+        type: boolean
+        default: true
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: farmfinder-packages-${{ inputs.platform }}
+  cancel-in-progress: false
+
+jobs:
+  prepare-meta:
+    if: github.repository == 'OKHand/FarmFinder-app' && github.ref == 'refs/heads/main' && github.actor == 'OKHand'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: meta
+        shell: python3 {0}
+        env:
+          APPS_SCRIPT_API_URL: ${{ vars.APPS_SCRIPT_API_URL }}
+        run: |
+          import os, pathlib, re
+          pubspec = pathlib.Path('apps/flutter_shell/pubspec.yaml').read_text(encoding='utf-8')
+          m = re.search(r'^version:\s*(\d+\.\d+\.\d+)\+\d+\s*$', pubspec, re.M)
+          if not m:
+              raise SystemExit('Expected numbered version in pubspec.yaml.')
+          url = os.environ.get('APPS_SCRIPT_API_URL', '')
+          if not re.fullmatch(r'https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec', url):
+              raise SystemExit('Set APPS_SCRIPT_API_URL repository variable before building.')
+          version = m.group(1)
+          build_number = int(os.environ['GITHUB_RUN_NUMBER'])
+          tag = f'v{version}-b{build_number}'
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write(f'version={version}\nbuild_number={build_number}\ntag={tag}\n')
+
+  build-android:
+    needs: prepare-meta
+    if: inputs.platform == 'both' || inputs.platform == 'android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      APPS_SCRIPT_API_URL: ${{ vars.APPS_SCRIPT_API_URL }}
+      APP_VERSION: ${{ needs.prepare-meta.outputs.version }}
+      APP_BUILD_NUMBER: ${{ needs.prepare-meta.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Write online build config
+        shell: python3 {0}
+        run: |
+          import json, os, pathlib
+          cfg = {
+              'APPS_SCRIPT_API_URL': os.environ['APPS_SCRIPT_API_URL'],
+              'APP_VERSION': os.environ['APP_VERSION'],
+              'APP_BUILD_NUMBER': os.environ['APP_BUILD_NUMBER'],
+          }
+          pathlib.Path('config/online.json').write_text(json.dumps(cfg), encoding='utf-8')
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          channel: stable
+          cache: true
+          cache-key: flutter-${{ runner.os }}-${{ hashFiles('.flutter-version') }}
+          pub-cache-key: pub-${{ runner.os }}-${{ hashFiles('.flutter-version', 'apps/flutter_shell/pubspec.yaml') }}
+      - name: Prepare Android runner
+        working-directory: apps/flutter_shell
+        run: |
+          set -euo pipefail
+          bash tool/bootstrap.sh
+          python3 tool/prepare_android.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            apps/flutter_shell/android/**/*.gradle*
+            apps/flutter_shell/android/**/gradle-wrapper.properties
+            apps/flutter_shell/pubspec.yaml
+            .flutter-version
+      - name: Configure fixed Android release signing
+        working-directory: apps/flutter_shell
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEYSTORE_PASSWORD" ]]; then
+            echo "Fixed Android signing secrets are required for release builds." >&2
+            exit 1
+          fi
+          keystore_path="$RUNNER_TEMP/farmfinder-release.p12"
+          password_path="$RUNNER_TEMP/farmfinder-release.pass"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore_path"
+          printf '%s' "$ANDROID_KEYSTORE_PASSWORD" > "$password_path"
+          chmod 600 "$keystore_path" "$password_path"
+          export FARMFINDER_ANDROID_KEYSTORE="$keystore_path"
+          export FARMFINDER_ANDROID_PASSWORD_FILE="$password_path"
+          python3 tool/configure_android_signing.py
+          echo "FARMFINDER_ANDROID_KEYSTORE=$keystore_path" >> "$GITHUB_ENV"
+          echo "FARMFINDER_ANDROID_PASSWORD_FILE=$password_path" >> "$GITHUB_ENV"
+      - name: Analyze and test
+        working-directory: apps/flutter_shell
+        run: |
+          set -euo pipefail
+          flutter analyze --no-pub
+          flutter test --no-pub --timeout 2m
+      - name: Build and verify signed Android APK
+        working-directory: apps/flutter_shell
+        run: |
+          set -euo pipefail
+          flutter build apk --release --no-pub --build-name="$APP_VERSION" --build-number="$APP_BUILD_NUMBER" --dart-define-from-file=../../config/online.json
+          apk_file="build/app/outputs/flutter-apk/app-release.apk"
+          sdk_root="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          bt_dir="$(ls -1d "$sdk_root/build-tools/"* | sort -V | tail -n 1)"
+          cert_sha="$("$bt_dir/apksigner" verify --print-certs "$apk_file" | grep -oE 'certificate SHA-256 digest: [0-9a-fA-F:]+' | head -n 1 | awk '{print $NF}' | tr -d ':' | tr 'A-F' 'a-f')"
+          if [[ "$cert_sha" != "596aa7c686b871f1493a7763393022e43d697c329f7940a91af31e293de8af2d" ]]; then
+            echo "APK signer certificate mismatch: $cert_sha" >&2
+            exit 1
+          fi
+          badging="$("$bt_dir/aapt" dump badging "$apk_file" | head -n 1)"
+          if [[ "$badging" != *"name='com.hangyeolseed.farmfinder'"* || "$badging" != *"versionCode='$APP_BUILD_NUMBER'"* ]]; then
+            echo "APK package or versionCode mismatch: $badging" >&2
+            exit 1
+          fi
+          cp "$apk_file" "$RUNNER_TEMP/farmfinder-android.apk"
+      - name: Clean temporary Android signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/farmfinder-release.p12" "$RUNNER_TEMP/farmfinder-release.pass"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: farmfinder-android-${{ env.APP_BUILD_NUMBER }}
+          path: ${{ runner.temp }}/farmfinder-android.apk
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
+
+  build-windows:
+    needs: prepare-meta
+    if: inputs.platform == 'both' || inputs.platform == 'windows'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      APPS_SCRIPT_API_URL: ${{ vars.APPS_SCRIPT_API_URL }}
+      APP_VERSION: ${{ needs.prepare-meta.outputs.version }}
+      APP_BUILD_NUMBER: ${{ needs.prepare-meta.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Write online build config
+        shell: python
+        run: |
+          import json, os, pathlib
+          cfg = {
+              'APPS_SCRIPT_API_URL': os.environ['APPS_SCRIPT_API_URL'],
+              'APP_VERSION': os.environ['APP_VERSION'],
+              'APP_BUILD_NUMBER': os.environ['APP_BUILD_NUMBER'],
+          }
+          pathlib.Path('config/online.json').write_text(json.dumps(cfg), encoding='utf-8')
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          channel: stable
+          cache: true
+          cache-key: flutter-${{ runner.os }}-${{ hashFiles('.flutter-version') }}
+          pub-cache-key: pub-${{ runner.os }}-${{ hashFiles('.flutter-version', 'apps/flutter_shell/pubspec.yaml') }}
+      - name: Prepare Windows runner
+        working-directory: apps/flutter_shell
+        shell: pwsh
+        run: |
+          ./tool/bootstrap.ps1
+          ./tool/prepare_windows.ps1
+      - name: Analyze and test
+        working-directory: apps/flutter_shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter analyze --no-pub
+          flutter test --no-pub --timeout 2m
+      - name: Build and package Windows portable ZIP
+        working-directory: apps/flutter_shell
+        shell: pwsh
+        run: |
+          flutter build windows --release --no-pub "--build-name=$env:APP_VERSION" "--build-number=$env:APP_BUILD_NUMBER" --dart-define-from-file=../../config/online.json
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed.' }
+          ./tool/package_windows.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'package')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: farmfinder-windows-${{ env.APP_BUILD_NUMBER }}
+          path: |
+            ${{ runner.temp }}/package/farmfinder-windows.zip
+            ${{ runner.temp }}/package/package-result.json
+          retention-days: 14
+          if-no-files-found: error
+
+  publish-release:
+    needs: [prepare-meta, build-android, build-windows]
+    if: always() && inputs.publish_release == true && needs.prepare-meta.result == 'success' && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') && (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') && (needs.build-android.result == 'success' || needs.build-windows.result == 'success')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APP_VERSION: ${{ needs.prepare-meta.outputs.version }}
+      APP_BUILD_NUMBER: ${{ needs.prepare-meta.outputs.build_number }}
+      RELEASE_TAG: ${{ needs.prepare-meta.outputs.tag }}
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Compute checksums and publish GitHub Release
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for f in farmfinder-android.apk farmfinder-windows.zip; do
+            if [[ -f "release-assets/$f" ]]; then
+              cp "release-assets/$f" "out/$f"
+            fi
+          done
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          cat out/SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" out/* \
+            -R "$GITHUB_REPOSITORY" \
+            --title "FarmFinder v${APP_VERSION} (build ${APP_BUILD_NUMBER})" \
+            --notes "Standalone FarmFinder release sharing Hangyeol Apps Script backend, Google login, API keys, cache, and managed Google Sheet." \
+            --latest
