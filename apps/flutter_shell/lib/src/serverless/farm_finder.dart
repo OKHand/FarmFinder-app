@@ -5,7 +5,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../ui/hangyeol_theme.dart';
 import 'client.dart';
 import 'farm_finder_queue.dart';
-import 'farm_finder_settings.dart';
 
 class FarmFinderPage extends StatefulWidget {
   const FarmFinderPage({
