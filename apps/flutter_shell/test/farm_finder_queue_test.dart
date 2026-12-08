@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:farmfinder_app/src/serverless/background_search_keepalive.dart';
 import 'package:farmfinder_app/src/serverless/client.dart';
 import 'package:farmfinder_app/src/serverless/farm_finder_queue.dart';
 
@@ -412,4 +413,119 @@ void main() {
     await pumpEventQueue();
     expect(queue.isBusy, isFalse);
   });
+
+  test('다른 앱 전환(백그라운드) 중 연결이 끊겨도 포그라운드 서비스 유지 및 복귀 후 서버 완료 결과 자동 회수',
+      () async {
+    final client = _QueueTestClient()..token = 'a' * 64;
+    addTearDown(client.close);
+
+    final keepAliveEvents = <String>[];
+    final fakeKeepAlive = _FakeKeepAlive(keepAliveEvents);
+    final traceCompleter = Completer<Map<String, dynamic>>();
+    var progressPolls = 0;
+
+    client.handler = (action, params) async {
+      if (action == 'farmfinder.trace') {
+        return traceCompleter.future;
+      }
+      if (action == 'farmfinder.progress' && params['includeResult'] == true) {
+        progressPolls++;
+        if (progressPolls <= 2) {
+          return {
+            'status': 'running',
+            'steps': [
+              {
+                'toolLabel': '네이버 추적',
+                'querySummary': '예산 정가네농장',
+                'findingsSummary': '5건 수집',
+                'durationMs': 1200,
+              },
+            ],
+            'activeLabel': 'AI 교차 검증 · 후보 정리',
+            'activeDetail': '분석 중',
+          };
+        }
+        return {
+          'status': 'done',
+          'steps': [
+            {
+              'toolLabel': '네이버 추적',
+              'querySummary': '예산 정가네농장',
+              'findingsSummary': '5건 수집',
+              'durationMs': 1200,
+            },
+          ],
+          'finalResult': {
+            'summary': '백그라운드 복귀 후 자동 회수 완료',
+            'candidates': [],
+          },
+        };
+      }
+      return {'status': 'running', 'steps': []};
+    };
+
+    final queue = FarmFinderQueueController(
+      client: client,
+      onAuthError: (_) async {},
+      cooldown: Duration.zero,
+      skipCooldown: Duration.zero,
+      pollInterval: const Duration(hours: 1),
+      tickInterval: const Duration(hours: 1),
+      recoveryPollInterval: const Duration(milliseconds: 10),
+      maxRecoveryPolls: 10,
+      keepAlive: fakeKeepAlive,
+    );
+    addTearDown(queue.dispose);
+
+    final item = queue.enqueue(
+      type: FarmFinderJobType.trace,
+      title: '예산 · 정가네농장',
+      params: {'farmName': '정가네농장', 'region': '예산', 'cropItem': '멜론'},
+    );
+    await pumpEventQueue();
+    expect(item.status, FarmFinderJobStatus.running);
+    expect(keepAliveEvents.first, startsWith('start:'));
+
+    // 사용자가 다른 앱으로 전환한 상태에서 OS가 소켓을 끊음
+    queue.onAppPaused();
+    traceCompleter.completeError(
+      PlatformAuthFailure('CONNECTION_FAILED', '인터넷 연결을 확인하고 다시 시도해 주세요.'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    // 백그라운드에 있는 동안 실패 처리되지 않고 실행 상태를 유지해야 함
+    expect(item.status, FarmFinderJobStatus.running);
+    expect(progressPolls, 0);
+
+    // 앱으로 복귀하면 서버 진행 상황을 폴링해 최종 결과를 중복 검색 없이 회수
+    queue.onAppResumed();
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+
+    expect(item.status, FarmFinderJobStatus.done);
+    expect(item.result?['summary'], '백그라운드 복귀 후 자동 회수 완료');
+    expect(client.calls.where((c) => c.action == 'farmfinder.trace').length, 1);
+    expect(progressPolls, 3);
+    expect(keepAliveEvents.any((e) => e.startsWith('update:')), isTrue);
+    expect(keepAliveEvents.last, 'stop');
+  });
+}
+
+class _FakeKeepAlive implements BackgroundSearchKeepAlive {
+  _FakeKeepAlive(this.events);
+  final List<String> events;
+
+  @override
+  Future<void> start({required String title, required String body}) async {
+    events.add('start:$title|$body');
+  }
+
+  @override
+  Future<void> update({required String title, required String body}) async {
+    events.add('update:$title|$body');
+  }
+
+  @override
+  Future<void> stop() async {
+    events.add('stop');
+  }
 }

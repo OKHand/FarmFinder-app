@@ -39,10 +39,42 @@ activities[0].write_text(
     (root / 'tool/native/MainActivity.kt').read_text(encoding='utf-8'),
     encoding='utf-8',
 )
+(activities[0].parent / 'SearchKeepAliveService.kt').write_text(
+    (root / 'tool/native/SearchKeepAliveService.kt').read_text(encoding='utf-8'),
+    encoding='utf-8',
+)
 
 main_manifest = root / 'android/app/src/main/AndroidManifest.xml'
 tree = ET.parse(main_manifest)
 manifest = tree.getroot()
+existing_perms = {
+    el.get(f'{{{android}}}name')
+    for el in manifest.findall('uses-permission')
+}
+for perm in [
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+    'android.permission.WAKE_LOCK',
+    'android.permission.POST_NOTIFICATIONS',
+]:
+    if perm not in existing_perms:
+        ET.SubElement(manifest, 'uses-permission', {f'{{{android}}}name': perm})
+
+app = manifest.find('application')
+if app is not None:
+    svc_name = 'com.hangyeolseed.farmfinder_app.SearchKeepAliveService'
+    has_svc = any(el.get(f'{{{android}}}name') == svc_name for el in app.findall('service'))
+    if not has_svc:
+        ET.SubElement(
+            app,
+            'service',
+            {
+                f'{{{android}}}name': svc_name,
+                f'{{{android}}}exported': 'false',
+                f'{{{android}}}foregroundServiceType': 'dataSync',
+            },
+        )
+
 queries = manifest.find('queries')
 if queries is None:
     queries = ET.SubElement(manifest, 'queries')

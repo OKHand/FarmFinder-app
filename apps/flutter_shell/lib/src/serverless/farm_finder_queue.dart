@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'background_search_keepalive.dart';
 import 'client.dart';
 
 enum FarmFinderJobType { discover, trace }
@@ -70,7 +71,10 @@ class FarmFinderQueueController extends ChangeNotifier {
     this.skipCooldown = const Duration(milliseconds: 2500),
     this.pollInterval = const Duration(milliseconds: 1200),
     this.tickInterval = const Duration(milliseconds: 100),
-  });
+    this.recoveryPollInterval = const Duration(seconds: 2),
+    this.maxRecoveryPolls = 30,
+    BackgroundSearchKeepAlive? keepAlive,
+  }) : _keepAlive = keepAlive ?? const AndroidBackgroundSearchKeepAlive();
 
   final AppsScriptPlatformClient client;
   final Future<void> Function(Object error) onAuthError;
@@ -81,6 +85,9 @@ class FarmFinderQueueController extends ChangeNotifier {
   final Duration skipCooldown;
   final Duration pollInterval;
   final Duration tickInterval;
+  final Duration recoveryPollInterval;
+  final int maxRecoveryPolls;
+  final BackgroundSearchKeepAlive _keepAlive;
 
   static const _discThresholds = [0, 700, 2800, 4800];
   static const _traceThresholds = [0, 800, 2400, 4200, 6500];
@@ -96,10 +103,12 @@ class FarmFinderQueueController extends ChangeNotifier {
   int _activeRunToken = 0;
   bool _draining = false;
   bool _disposed = false;
+  bool _inBackground = false;
   bool _pausedWhileBusy = false;
   bool _cooldownPending = false;
   bool _lastWasSkipped = false;
   String? _followJobId;
+  Completer<void>? _resumeCompleter;
 
   Timer? _tickTimer;
   Timer? _pollTimer;
@@ -211,6 +220,7 @@ class FarmFinderQueueController extends ChangeNotifier {
     if (current == null) return false;
     _activeRunToken++;
     _stopProgress();
+    _wakeResumeWaiter();
     current.status = FarmFinderJobStatus.cancelled;
     current.finishedAt = DateTime.now();
     current.elapsedMs = _elapsedMs;
@@ -256,12 +266,59 @@ class FarmFinderQueueController extends ChangeNotifier {
     _safeNotify();
   }
 
-  void markPausedWhileBusy() {
+  void _wakeResumeWaiter() {
+    final c = _resumeCompleter;
+    if (c != null && !c.isCompleted) {
+      c.complete();
+    }
+    _resumeCompleter = null;
+  }
+
+  Future<void> _waitForResumeOrTimeout(Duration maxWait) async {
+    if (!_inBackground || _disposed) return;
+    final c = _resumeCompleter ??= Completer<void>();
+    await Future.any<void>([
+      c.future,
+      Future<void>.delayed(maxWait),
+    ]);
+  }
+
+  void onAppPaused() {
+    _inBackground = true;
     if (isBusy) _pausedWhileBusy = true;
+  }
+
+  void onAppResumed() {
+    _inBackground = false;
+    _wakeResumeWaiter();
+    _syncElapsed();
+    final running = runningItem;
+    if (running != null && !_disposed) {
+      unawaited(_pollServerProgress(running, _activeRunToken));
+    }
+  }
+
+  void markPausedWhileBusy() {
+    onAppPaused();
   }
 
   void syncElapsed() {
     _syncElapsed();
+  }
+
+  String _keepAliveTitle(FarmFinderQueueItem item) {
+    final remaining = queuedCount;
+    return remaining > 0
+        ? 'FarmFinder 검색 중 · 대기 $remaining건'
+        : 'FarmFinder ${item.stageLabel} 검색 중';
+  }
+
+  String _keepAliveBody(FarmFinderQueueItem item, {String? stepLabel}) {
+    final step = (stepLabel ?? '').trim();
+    if (step.isNotEmpty) {
+      return '${item.title} · $step';
+    }
+    return '${item.title} · 다른 앱을 사용해도 계속 진행됩니다.';
   }
 
   FarmFinderQueueItem? _nextQueuedItem() {
@@ -357,8 +414,8 @@ class FarmFinderQueueController extends ChangeNotifier {
           detail: '${item.title} · 최대 $count회 검색',
         ),
         FarmFinderLiveStep(
-          title: '웹 · 뉴스 · 네이버 추적',
-          detail: '주소·연락처 단서가 포함된 기사 및 웹 문서 수집 중',
+          title: '웹 · 네이버 · Serper 추적',
+          detail: '주소·연락처 단서가 포함된 블로그·웹 문서 수집 중',
         ),
         FarmFinderLiveStep(
           title: '웹페이지 본문 추출 · 단서 수집',
@@ -439,6 +496,24 @@ class FarmFinderQueueController extends ChangeNotifier {
     }
   }
 
+  void _applyServerProgress(FarmFinderQueueItem item, Map<String, dynamic> prog) {
+    final steps = _buildServerSteps(prog, _elapsedMs, previous: _liveSteps);
+    if (steps.isEmpty) return;
+    _useServerProgress = true;
+    _liveSteps = steps;
+    _activeStep = steps.length - 1;
+    final activeLabel = '${prog['activeLabel'] ?? ''}'.trim();
+    if (activeLabel.isNotEmpty) {
+      unawaited(
+        _keepAlive.update(
+          title: _keepAliveTitle(item),
+          body: _keepAliveBody(item, stepLabel: activeLabel),
+        ),
+      );
+    }
+    _safeNotify();
+  }
+
   Future<void> _pollServerProgress(
     FarmFinderQueueItem item,
     int runToken,
@@ -464,12 +539,7 @@ class FarmFinderQueueController extends ChangeNotifier {
       }
       final status = '${prog['status'] ?? ''}';
       if (status != 'running' && status != 'done') return;
-      final steps = _buildServerSteps(prog, _elapsedMs, previous: _liveSteps);
-      if (steps.isEmpty) return;
-      _useServerProgress = true;
-      _liveSteps = steps;
-      _activeStep = steps.length - 1;
-      _safeNotify();
+      _applyServerProgress(item, prog);
     } catch (_) {
       // 폴링 실패 시 기존 추정 타이머 표시를 유지
     } finally {
@@ -481,7 +551,7 @@ class FarmFinderQueueController extends ChangeNotifier {
     FarmFinderQueueItem item,
     int runToken,
   ) async {
-    _pausedWhileBusy = false;
+    _pausedWhileBusy = _inBackground;
     final action = item.type == FarmFinderJobType.discover
         ? 'farmfinder.discover'
         : 'farmfinder.trace';
@@ -494,14 +564,26 @@ class FarmFinderQueueController extends ChangeNotifier {
         final jobId = '${item.params['jobId'] ?? ''}'.trim();
         if (jobId.isNotEmpty) {
           Map<String, dynamic>? partial;
-          for (var attempt = 0; attempt < 2; attempt++) {
+          var consecutiveErrors = 0;
+          for (var attempt = 0; attempt < maxRecoveryPolls; attempt++) {
+            if (_inBackground) {
+              // 백그라운드에서 네트워크가 일시 차단된 경우 앱 복귀까지 안전하게 대기
+              await _waitForResumeOrTimeout(const Duration(seconds: 15));
+              if (_disposed) throw const _JobDisposedSignal();
+              if (runToken != _activeRunToken) throw const _JobSkippedSignal();
+            }
             try {
               final prog = await client.call(
                 'farmfinder.progress',
                 params: {'jobId': jobId, 'includeResult': true},
               );
+              consecutiveErrors = 0;
               if (_disposed) throw const _JobDisposedSignal();
               if (runToken != _activeRunToken) throw const _JobSkippedSignal();
+              final status = '${prog['status'] ?? ''}';
+              if (status == 'running' || status == 'done') {
+                _applyServerProgress(item, prog);
+              }
               if (prog['finalResult'] is Map) {
                 return Map<String, dynamic>.from(prog['finalResult'] as Map);
               }
@@ -509,27 +591,60 @@ class FarmFinderQueueController extends ChangeNotifier {
                 partial =
                     Map<String, dynamic>.from(prog['partialResult'] as Map);
               }
-              if (prog['status'] == 'running' && attempt == 0) {
-                await Future<void>.delayed(const Duration(seconds: 2));
+              if (status == 'done') {
+                // 서버 완료됐으나 finalResult가 캐시 제한으로 생략된 경우 캐시 조회 1회 시도
+                try {
+                  final cachedParams = Map<String, dynamic>.from(item.params)
+                    ..['forceRefresh'] = false;
+                  return await client.call(action, params: cachedParams);
+                } catch (_) {
+                  if (partial != null) return partial;
+                  break;
+                }
+              }
+              if (status == 'running') {
+                if (recoveryPollInterval > Duration.zero) {
+                  await Future<void>.delayed(recoveryPollInterval);
+                }
                 if (_disposed) throw const _JobDisposedSignal();
                 if (runToken != _activeRunToken) {
                   throw const _JobSkippedSignal();
                 }
                 continue;
               }
+              // status == pending/unknown -> 서버가 아직 못 받았거나 만료됨
+              break;
             } on _JobSkippedSignal {
               rethrow;
             } on _JobDisposedSignal {
               rethrow;
+            } on PlatformAuthFailure catch (pe) {
+              if (_authErrorCodes.contains(pe.code)) rethrow;
+              consecutiveErrors++;
+              if (!_inBackground && consecutiveErrors >= 3) break;
+              if (recoveryPollInterval > Duration.zero) {
+                await Future<void>.delayed(recoveryPollInterval);
+              }
+              if (_disposed) throw const _JobDisposedSignal();
+              if (runToken != _activeRunToken) throw const _JobSkippedSignal();
             } catch (_) {
-              break;
+              consecutiveErrors++;
+              if (!_inBackground && consecutiveErrors >= 3) break;
+              if (recoveryPollInterval > Duration.zero) {
+                await Future<void>.delayed(recoveryPollInterval);
+              }
+              if (_disposed) throw const _JobDisposedSignal();
+              if (runToken != _activeRunToken) throw const _JobSkippedSignal();
             }
           }
           if (partial != null) return partial;
         }
         if (_pausedWhileBusy) {
+          if (_inBackground) {
+            await _waitForResumeOrTimeout(const Duration(seconds: 30));
+          }
           _pausedWhileBusy = false;
-          await Future<void>.delayed(const Duration(milliseconds: 500));
+          await Future<void>.delayed(const Duration(milliseconds: 400));
           if (_disposed) throw const _JobDisposedSignal();
           if (runToken != _activeRunToken) throw const _JobSkippedSignal();
           // 백그라운드 전환 중 소켓이 끊겨도 서버에서 이미 완료·캐시된 결과를 안전하게 회수
@@ -562,6 +677,7 @@ class FarmFinderQueueController extends ChangeNotifier {
   Future<void> _drainQueue() async {
     if (_draining || _disposed) return;
     _draining = true;
+    var keepAliveStarted = false;
     try {
       while (!_disposed) {
         final next = _nextQueuedItem();
@@ -586,6 +702,22 @@ class FarmFinderQueueController extends ChangeNotifier {
         next.errorMessage = '';
         next.result = null;
         _startProgress(next, runToken);
+        if (!keepAliveStarted) {
+          keepAliveStarted = true;
+          unawaited(
+            _keepAlive.start(
+              title: _keepAliveTitle(next),
+              body: _keepAliveBody(next),
+            ),
+          );
+        } else {
+          unawaited(
+            _keepAlive.update(
+              title: _keepAliveTitle(next),
+              body: _keepAliveBody(next),
+            ),
+          );
+        }
         _safeNotify();
 
         try {
@@ -630,6 +762,9 @@ class FarmFinderQueueController extends ChangeNotifier {
       }
     } finally {
       _stopProgress();
+      if (keepAliveStarted) {
+        unawaited(_keepAlive.stop());
+      }
       _draining = false;
       _cooldownPending = false;
       _lastWasSkipped = false;
@@ -642,6 +777,8 @@ class FarmFinderQueueController extends ChangeNotifier {
     _disposed = true;
     _activeRunToken++;
     _stopProgress();
+    _wakeResumeWaiter();
+    unawaited(_keepAlive.stop());
     final completer = _activeDoneCompleter;
     if (completer != null && !completer.isCompleted) {
       completer.completeError(const _JobDisposedSignal());

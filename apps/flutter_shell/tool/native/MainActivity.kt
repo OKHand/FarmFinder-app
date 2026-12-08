@@ -1,6 +1,8 @@
 package com.hangyeolseed.farmfinder_app
 
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import io.flutter.embedding.android.FlutterActivity
@@ -49,6 +51,53 @@ class MainActivity: FlutterActivity() {
                     tab.launchUrl(this, uri)
                     result.success(true)
                 } catch (_: Exception) { result.success(false) }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hangyeol/background_search")
+            .setMethodCallHandler { call, result ->
+                val args = call.arguments as? Map<*, *>
+                val title = (args?.get("title") as? String) ?: SearchKeepAliveService.DEFAULT_TITLE
+                val body = (args?.get("body") as? String) ?: SearchKeepAliveService.DEFAULT_BODY
+                when (call.method) {
+                    "start" -> {
+                        try {
+                            if (SearchKeepAliveService.isRunning) {
+                                SearchKeepAliveService.updateNotification(applicationContext, title, body)
+                            } else {
+                                val intent = Intent(this, SearchKeepAliveService::class.java).apply {
+                                    action = SearchKeepAliveService.ACTION_START
+                                    putExtra(SearchKeepAliveService.EXTRA_TITLE, title)
+                                    putExtra(SearchKeepAliveService.EXTRA_BODY, body)
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    startForegroundService(intent)
+                                } else {
+                                    startService(intent)
+                                }
+                            }
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "update" -> {
+                        try {
+                            SearchKeepAliveService.updateNotification(applicationContext, title, body)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "stop" -> {
+                        try {
+                            stopService(Intent(this, SearchKeepAliveService::class.java))
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
             }
     }
 }

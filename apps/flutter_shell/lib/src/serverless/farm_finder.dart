@@ -156,10 +156,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
-      _queue.markPausedWhileBusy();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.inactive) {
+      _queue.onAppPaused();
     } else if (state == AppLifecycleState.resumed) {
-      _queue.syncElapsed();
+      _queue.onAppResumed();
     }
   }
 
