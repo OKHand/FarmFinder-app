@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'serverless/auth_browser.dart';
 import 'serverless/client.dart';
 import 'serverless/farm_finder.dart';
@@ -85,6 +86,7 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
   Timer? _timer;
   bool _busy = false;
   bool _polling = false;
+  bool _openingSheet = false;
   String _error = '';
 
   @override
@@ -296,6 +298,37 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
     );
   }
 
+  Future<void> _openSavedSheet() async {
+    final client = _client;
+    if (client == null || _openingSheet) return;
+    setState(() => _openingSheet = true);
+    try {
+      final cfg = await client.call('farmfinder.config');
+      if (!mounted) return;
+      final rawUrl = (cfg['sheetUrl'] as String?)?.trim() ?? '';
+      final uri = Uri.tryParse(rawUrl);
+      if (uri == null || uri.scheme != 'https' || uri.host != 'docs.google.com') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('저장 시트 주소를 확인하지 못했습니다.')),
+        );
+        return;
+      }
+      final opened = await (widget.launch?.call(uri) ??
+          launchUrl(uri, mode: LaunchMode.externalApplication));
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('저장 시트를 열지 못했습니다. 브라우저 설정을 확인해 주세요.')),
+        );
+      }
+    } catch (error) {
+      await _handle(error);
+    } finally {
+      if (mounted) {
+        setState(() => _openingSheet = false);
+      }
+    }
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -484,6 +517,15 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                IconButton(
+                  key: const Key('open-farmfinder-sheet'),
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  tooltip: '저장 시트 열기',
+                  onPressed: _openingSheet ? null : _openSavedSheet,
+                  icon: const Icon(Icons.table_chart_outlined, size: 20),
+                ),
                 if (manage)
                   IconButton(
                     key: const Key('open-farmfinder-settings'),

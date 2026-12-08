@@ -1664,24 +1664,10 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 48),
             children: [
               Row(
-                children: [
-                  const Expanded(
+                children: const [
+                  Expanded(
                     child: Text('농가 찾기', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kHangyeolInk)),
                   ),
-                  if (widget.canManage)
-                    IconButton(
-                      key: const Key('farmfinder-open-settings'),
-                      tooltip: 'API·시트 설정',
-                      onPressed: () async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => FarmFinderSettingsPage(client: widget.client, onAuthError: widget.onAuthError),
-                          ),
-                        );
-                        _loadConfig();
-                      },
-                      icon: const Icon(Icons.tune),
-                    ),
                 ],
               ),
               const SizedBox(height: 6),

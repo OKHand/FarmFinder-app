@@ -138,9 +138,22 @@ void main() {
 
     expect(vault.store[client.storageKey], 'b' * 64);
     expect(find.text('admin@hangyeolseed.com · 관리자'), findsOneWidget);
+    expect(find.byKey(const Key('open-farmfinder-sheet')), findsOneWidget);
     expect(find.byKey(const Key('open-farmfinder-settings')), findsOneWidget);
+    expect(find.byKey(const Key('farmfinder-open-settings')), findsNothing);
+    expect(
+      tester.getTopLeft(find.byKey(const Key('open-farmfinder-sheet'))).dx,
+      lessThan(tester.getTopLeft(find.byKey(const Key('open-farmfinder-settings'))).dx),
+    );
     expect(find.byKey(const Key('ff-region')), findsOneWidget);
     expect(find.byKey(const Key('ff-discover-btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('open-farmfinder-sheet')));
+    await tester.pumpAndSettle();
+    expect(
+      openedUrl?.toString(),
+      'https://docs.google.com/spreadsheets/d/1AutoManagedSheetId_1234567890abcdef/edit',
+    );
 
     await tester.tap(find.byTooltip('로그아웃'));
     await tester.pumpAndSettle();
@@ -164,7 +177,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('viewer@hangyeolseed.com · 조회자'), findsOneWidget);
+    expect(find.byKey(const Key('open-farmfinder-sheet')), findsOneWidget);
     expect(find.byKey(const Key('open-farmfinder-settings')), findsNothing);
+    expect(find.byKey(const Key('farmfinder-open-settings')), findsNothing);
     expect(find.byKey(const Key('ff-region')), findsOneWidget);
     final discoverBtn = tester.widget<FilledButton>(find.byKey(const Key('ff-discover-btn')));
     expect(discoverBtn.onPressed, isNull);
