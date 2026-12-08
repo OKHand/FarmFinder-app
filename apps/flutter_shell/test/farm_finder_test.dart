@@ -74,12 +74,24 @@ class _FakeClient extends AppsScriptPlatformClient {
               'urls': ['https://example.com/1'],
             },
           ],
+          'traceId': 'trc-d-001',
+          'algoVersion': 'ff-algo-1.1',
           'fromCache': false,
-          'usageSummary': {'geminiCalls': 1, 'externalCalls': 1, 'localCsvHits': 0, 'cacheHits': 0, 'model': geminiModel},
+          'usageSummary': {
+            'geminiCalls': 1,
+            'externalCalls': 1,
+            'localCsvHits': 0,
+            'cacheHits': 0,
+            'totalTokens': 980,
+            'model': geminiModel,
+          },
         };
       case 'farmfinder.trace':
         return {
           'modeUsed': params?['mode'] ?? 'eco',
+          'traceId': 'trc-t-001',
+          'algoVersion': 'ff-algo-1.1',
+          'planId': 'farm_v1',
           'inputSummary': '봉양사과작목반 · 청솔농원',
           'summary': '행안부 검증 주소 1건을 확인했습니다.',
           'candidates': [
@@ -107,7 +119,22 @@ class _FakeClient extends AppsScriptPlatformClient {
           ],
           'traceSteps': [],
           'fromCache': false,
-          'usageSummary': {'geminiCalls': 1, 'externalCalls': 2, 'localCsvHits': 0, 'cacheHits': 0, 'model': geminiModel},
+          'usageSummary': {
+            'geminiCalls': 1,
+            'externalCalls': 2,
+            'localCsvHits': 0,
+            'cacheHits': 0,
+            'totalTokens': 1510,
+            'model': geminiModel,
+          },
+        };
+      case 'farmfinder.feedback':
+        return {
+          'ok': true,
+          'traceId': params?['traceId'] ?? '',
+          'score': params?['score'] ?? 0,
+          'historyRow': 2,
+          'traceRowUpdated': true,
         };
       case 'farmfinder.verifyAddress':
         return {
@@ -197,12 +224,14 @@ void main() {
 
     // Manual re-verification promotes back to 확정
     await tester.ensureVisible(find.byKey(const Key('ff-verify-addr-0')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ff-verify-addr-0')));
     await tester.pumpAndSettle();
     expect(find.text('확정 · 95점'), findsOneWidget);
 
     // Save to Google Sheet
     await tester.ensureVisible(find.byKey(const Key('ff-save-trace-0')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ff-save-trace-0')));
     await tester.pumpAndSettle();
 
@@ -429,5 +458,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('손동진 2단계 완료'), findsOneWidget);
     expect(find.text('충청남도 천안시 동남구 병천면 탑원1길 10'), findsOneWidget);
+  });
+
+  testWidgets('Stage 2 renders planId/totalTokens badges and submits search quality feedback', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1400);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final client = _FakeClient()..token = 'a' * 64;
+    addTearDown(client.close);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          onAuthError: (_) async {},
+          canWrite: true,
+          canManage: true,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('ff-trace-farm')), '청솔농원');
+    await tester.enterText(find.byKey(const Key('ff-trace-region')), '경북 의성');
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('전략 farm_v1'), findsOneWidget);
+    expect(find.text('토큰 1510'), findsOneWidget);
+    expect(find.byKey(const Key('ff-fb-t-card')), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('ff-fb-t-star-5')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ff-fb-t-star-5')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('ff-fb-t-keywords')), '스마트스토어');
+    await tester.enterText(find.byKey(const Key('ff-fb-t-memo')), '정확한 농가 도로명주소 확인');
+    await tester.ensureVisible(find.byKey(const Key('ff-fb-t-submit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ff-fb-t-submit')));
+    await tester.pumpAndSettle();
+
+    final fbCall = client.calls.lastWhere((c) => c.action == 'farmfinder.feedback');
+    expect(fbCall.params?['traceId'], 'trc-t-001');
+    expect(fbCall.params?['stage'], '2단계');
+    expect(fbCall.params?['algoVersion'], 'ff-algo-1.1');
+    expect(fbCall.params?['score'], 5);
+    expect(fbCall.params?['errorType'], '정확');
+    expect(fbCall.params?['effectiveKeywords'], '스마트스토어');
+    expect(fbCall.params?['answerMemo'], '정확한 농가 도로명주소 확인');
+    expect(find.text('5점 저장됨'), findsOneWidget);
   });
 }

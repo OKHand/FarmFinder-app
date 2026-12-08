@@ -70,6 +70,21 @@ class _TraceCandidateDraft {
   }
 }
 
+class _FeedbackDraft {
+  int score = 0;
+  String errorType = '정확';
+  final TextEditingController keywordsCtrl = TextEditingController();
+  final TextEditingController memoCtrl = TextEditingController();
+  bool submitting = false;
+  int? submittedScore;
+  bool expanded = false;
+
+  void dispose() {
+    keywordsCtrl.dispose();
+    memoCtrl.dispose();
+  }
+}
+
 class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObserver {
   // Stage 1 controls
   final _regionCtrl = TextEditingController();
@@ -104,6 +119,21 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   bool _queueExpanded = true;
   String? _selectedDiscJobId;
   String? _selectedTraceJobId;
+  final Map<String, _FeedbackDraft> _feedbackDrafts = {};
+
+  static const _feedbackErrorTypes = [
+    '정확',
+    '주소오탐',
+    '전화오탐',
+    '공공기관',
+    '타농가·동명이인',
+    '사무실주소',
+    '미발견',
+    '키워드부족',
+  ];
+
+  _FeedbackDraft _feedbackFor(String traceId) =>
+      _feedbackDrafts.putIfAbsent(traceId, () => _FeedbackDraft());
 
   @override
   void initState() {
@@ -153,6 +183,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     }
     for (final d in _traceDrafts) {
       d.dispose();
+    }
+    for (final fb in _feedbackDrafts.values) {
+      fb.dispose();
     }
     super.dispose();
   }
@@ -470,6 +503,190 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     } finally {
       if (mounted) onDone();
     }
+  }
+
+  Future<void> _submitFeedback({
+    required String traceId,
+    required String stageLabel,
+    required String algoVersion,
+    required _FeedbackDraft draft,
+  }) async {
+    if (!widget.canWrite || draft.submitting || draft.score < 1 || draft.score > 5) return;
+    setState(() {
+      draft.submitting = true;
+      _error = '';
+    });
+    try {
+      final res = await widget.client.call('farmfinder.feedback', params: {
+        'traceId': traceId,
+        'stage': stageLabel,
+        'algoVersion': algoVersion,
+        'score': draft.score,
+        'errorType': draft.errorType,
+        'effectiveKeywords': draft.keywordsCtrl.text.trim(),
+        'answerMemo': draft.memoCtrl.text.trim(),
+      });
+      if (!mounted) return;
+      if (res['ok'] == true) {
+        setState(() {
+          draft.submittedScore = draft.score;
+          draft.expanded = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('채점(${draft.score}점)을 시트(채점이력·추적로그)에 기록했습니다.')),
+        );
+      } else {
+        setState(() => _error = (res['error'] as String?) ?? '채점 저장에 실패했습니다.');
+      }
+    } catch (e) {
+      await _fail(e);
+    } finally {
+      if (mounted) setState(() => draft.submitting = false);
+    }
+  }
+
+  Widget _buildFeedbackCard({
+    required Map<String, dynamic> res,
+    required String stageLabel,
+  }) {
+    if (!widget.canWrite) return const SizedBox.shrink();
+    final traceId = (res['traceId'] as String?)?.trim() ?? '';
+    if (traceId.isEmpty) return const SizedBox.shrink();
+    final algoVersion = (res['algoVersion'] as String?)?.trim() ?? '';
+    final draft = _feedbackFor(traceId);
+    final keyPrefix = stageLabel == '1단계' ? 'ff-fb-d' : 'ff-fb-t';
+    return Card(
+      key: Key('$keyPrefix-card'),
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: kHangyeolBorder),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.rate_review_outlined, size: 16, color: kHangyeolPrimary),
+                const SizedBox(width: 6),
+                const Text(
+                  '검색 품질 채점',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                ),
+                if (algoVersion.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  _badge(algoVersion, bg: kHangyeolSurface, fg: kHangyeolMuted),
+                ],
+                const Spacer(),
+                if (draft.submittedScore != null)
+                  _badge('${draft.submittedScore}점 저장됨', bg: kHangyeolTint, fg: kHangyeolPrimary),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                for (var s = 1; s <= 5; s++)
+                  IconButton(
+                    key: Key('$keyPrefix-star-$s'),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                    padding: EdgeInsets.zero,
+                    tooltip: '$s점',
+                    onPressed: draft.submitting
+                        ? null
+                        : () {
+                            setState(() {
+                              draft.score = s;
+                              draft.expanded = true;
+                              if (s >= 4) {
+                                draft.errorType = '정확';
+                              } else if (draft.errorType == '정확') {
+                                draft.errorType = '주소오탐';
+                              }
+                            });
+                          },
+                    icon: Icon(
+                      s <= draft.score ? Icons.star : Icons.star_border,
+                      size: 24,
+                      color: s <= draft.score ? const Color(0xffe09f1f) : kHangyeolSubtle,
+                    ),
+                  ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    draft.score == 0
+                        ? '별점을 눌러 검색 정확도를 기록하세요'
+                        : '${draft.score}점 선택됨 · 세부 유형/키워드를 남길 수 있습니다',
+                    style: const TextStyle(fontSize: 11, color: kHangyeolMuted),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            if (draft.expanded && draft.score > 0) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final t in _feedbackErrorTypes)
+                    hangyeolChoicePill(
+                      key: Key('$keyPrefix-err-$t'),
+                      label: t,
+                      selected: draft.errorType == t,
+                      onSelected: (_) => setState(() => draft.errorType = t),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: Key('$keyPrefix-keywords'),
+                controller: draft.keywordsCtrl,
+                decoration: const InputDecoration(
+                  labelText: '효과 키워드 (선택)',
+                  hintText: '예: 스마트스토어, 직거래, 로컬푸드',
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                key: Key('$keyPrefix-memo'),
+                controller: draft.memoCtrl,
+                decoration: const InputDecoration(
+                  labelText: '정답 단서 / 개선 메모 (선택)',
+                  hintText: '실제 농가 주소·전화 또는 검색 개선 의견을 남기세요',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: draft.submitting ? null : () => setState(() => draft.expanded = false),
+                    child: const Text('접기'),
+                  ),
+                  const SizedBox(width: 6),
+                  FilledButton.icon(
+                    key: Key('$keyPrefix-submit'),
+                    onPressed: draft.submitting
+                        ? null
+                        : () => _submitFeedback(
+                              traceId: traceId,
+                              stageLabel: stageLabel,
+                              algoVersion: algoVersion,
+                              draft: draft,
+                            ),
+                    icon: const Icon(Icons.check, size: 16),
+                    label: Text(draft.submitting ? '저장 중…' : '채점 저장'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   void _transferToTrace(Map<String, dynamic> leader) {
@@ -1161,6 +1378,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     children: [
                       _badge(res['fromCache'] == true ? '캐시 재사용(0토큰)' : '신규 탐색'),
                       _badge('Gemini ${usage['geminiCalls'] ?? 0}회 · 외부 ${usage['externalCalls'] ?? 0}회', bg: Colors.white, fg: kHangyeolInk),
+                      if ((usage['totalTokens'] as num? ?? 0) > 0)
+                        _badge('토큰 ${usage['totalTokens']}', bg: Colors.white, fg: kHangyeolMuted),
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -1169,6 +1388,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               ),
             ),
           ),
+          _buildFeedbackCard(res: res, stageLabel: '1단계'),
           const SizedBox(height: 6),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -1454,6 +1674,10 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     children: [
                       _badge(res['fromCache'] == true ? '캐시 재사용(0토큰)' : '신규 추적'),
                       _badge('Gemini ${usage['geminiCalls'] ?? 0}회 · 외부 ${usage['externalCalls'] ?? 0}회', bg: Colors.white, fg: kHangyeolInk),
+                      if ((res['planId'] as String? ?? '').isNotEmpty)
+                        _badge('전략 ${res['planId']}', bg: Colors.white, fg: kHangyeolMuted),
+                      if ((usage['totalTokens'] as num? ?? 0) > 0)
+                        _badge('토큰 ${usage['totalTokens']}', bg: Colors.white, fg: kHangyeolMuted),
                       if (verified.isNotEmpty) _badge('행안부 확인 ${verified.length}건'),
                     ],
                   ),
@@ -1463,6 +1687,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               ),
             ),
           ),
+          _buildFeedbackCard(res: res, stageLabel: '2단계'),
           const SizedBox(height: 6),
           for (var i = 0; i < _traceDrafts.length; i++)
             Builder(builder: (context) {
