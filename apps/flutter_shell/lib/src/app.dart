@@ -293,6 +293,7 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
         builder: (_) => FarmFinderSettingsPage(
           client: client,
           onAuthError: _handle,
+          googleEmail: _user?['email'] as String?,
         ),
       ),
     );

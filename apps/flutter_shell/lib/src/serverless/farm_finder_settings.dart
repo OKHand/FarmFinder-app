@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../ui/hangyeol_theme.dart';
+import 'app_updates.dart';
 import 'client.dart';
 
 class FarmFinderSettingsPage extends StatefulWidget {
@@ -8,10 +9,12 @@ class FarmFinderSettingsPage extends StatefulWidget {
     super.key,
     required this.client,
     required this.onAuthError,
+    this.googleEmail,
   });
 
   final AppsScriptPlatformClient client;
   final Future<void> Function(Object) onAuthError;
+  final String? googleEmail;
 
   @override
   State<FarmFinderSettingsPage> createState() => _FarmFinderSettingsPageState();
@@ -304,6 +307,31 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Text(_error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                   ),
+                Card(
+                  margin: const EdgeInsets.only(bottom: 14),
+                  child: ListTile(
+                    key: const Key('settings-app-update'),
+                    leading: const Icon(Icons.system_update_outlined, color: kHangyeolPrimary),
+                    title: const Text(
+                      '앱 업데이트',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: kHangyeolInk),
+                    ),
+                    subtitle: const Text(
+                      '이 기기에 맞는 최신 설치 파일 확인',
+                      style: TextStyle(fontSize: 12, color: kHangyeolMuted),
+                    ),
+                    trailing: const Icon(Icons.chevron_right, size: 18, color: kHangyeolSubtle),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => AppUpdatePage(
+                          client: widget.client,
+                          onAuthError: widget.onAuthError,
+                          googleEmail: widget.googleEmail,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
                 const Text(
                   '연결 상태 (조회 시 외부 API를 자동 호출하지 않습니다)',
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
