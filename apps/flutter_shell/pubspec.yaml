@@ -1,7 +1,7 @@
 name: farmfinder_app
 description: 한결씨드 FarmFinder 독립 앱 (Windows / Android · 기존 Apps Script API·인증·캐시 공유)
 publish_to: none
-version: 1.5.2+10
+version: 1.5.3+11
 environment:
   sdk: '>=3.5.0 <4.0.0'
 dependencies:

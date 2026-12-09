@@ -279,16 +279,57 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     });
   }
 
-  void _openQueueItemResult(FarmFinderQueueItem item) {
-    if (item.result == null || !mounted) return;
+  void _populateInputsFromQueueItem(FarmFinderQueueItem item) {
+    final p = item.params;
+    if (item.type == FarmFinderJobType.discover) {
+      _regionCtrl.text = '${p['region'] ?? ''}'.trim();
+      _cropCtrl.text = '${p['cropItem'] ?? ''}'.trim();
+      _hintCtrl.text = '${p['focusHint'] ?? ''}'.trim();
+      final sc = (p['searchCount'] as num?)?.toInt();
+      if (sc != null && const [4, 6, 8].contains(sc)) {
+        _discSearchCount = sc;
+      }
+      _discForceRefresh = p['forceRefresh'] == true;
+    } else {
+      _traceGroupCtrl.text = '${p['cropGroupName'] ?? ''}'.trim();
+      _traceFarmCtrl.text = '${p['farmName'] ?? ''}'.trim();
+      _traceRepCtrl.text = '${p['representative'] ?? ''}'.trim();
+      _traceRegionCtrl.text = '${p['region'] ?? ''}'.trim();
+      _traceCropCtrl.text = '${p['cropItem'] ?? ''}'.trim();
+      _traceCluesCtrl.text = '${p['extraClues'] ?? ''}'.trim();
+      _traceUrlCtrl.text = '${p['sourceUrl'] ?? ''}'.trim();
+      final sc = (p['searchCount'] as num?)?.toInt();
+      if (sc != null && const [4, 6, 8].contains(sc)) {
+        _traceSearchCount = sc;
+      }
+      _traceForceRefresh = p['forceRefresh'] == true;
+      final am = '${p['agentMode'] ?? ''}'.trim();
+      if (am == 'agent' || am == 'rule') {
+        _traceAgentLoop = am == 'agent';
+        _traceAgentManualOverride = true;
+      }
+    }
+  }
+
+  void _selectQueueItem(FarmFinderQueueItem item) {
+    if (!mounted) return;
     setState(() {
       _stage = item.type == FarmFinderJobType.discover ? 0 : 1;
+      _populateInputsFromQueueItem(item);
+      _error = '';
     });
-    if (item.type == FarmFinderJobType.discover) {
-      _applyDiscoverResult(item);
-    } else {
-      _applyTraceResult(item);
+    if (item.status == FarmFinderJobStatus.done && item.result != null) {
+      if (item.type == FarmFinderJobType.discover) {
+        _applyDiscoverResult(item);
+      } else {
+        _applyTraceResult(item);
+      }
     }
+  }
+
+  void _openQueueItemResult(FarmFinderQueueItem item) {
+    if (item.result == null || !mounted) return;
+    _selectQueueItem(item);
   }
 
   void _onQueueItemCompleted(FarmFinderQueueItem item, bool wasFollowed) {
@@ -1098,9 +1139,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         child: InkWell(
           key: Key('ff-queue-item-$index'),
           borderRadius: BorderRadius.circular(10),
-          onTap: item.status == FarmFinderJobStatus.done
-              ? () => _openQueueItemResult(item)
-              : null,
+          onTap: () => _selectQueueItem(item),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             child: Row(

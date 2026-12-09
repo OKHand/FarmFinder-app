@@ -949,4 +949,72 @@ void main() {
     expect(capturedConfigParams?['traceEngineOrder'], 'tavily,naver,serper,google_rss,searxng');
     expect(capturedConfigParams?['traceKeywords'], '스마트스토어 주소 연락처 전화');
   });
+
+  testWidgets('tapping running or queued queue items switches stage and auto-fills input fields', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final discGate = Completer<Map<String, dynamic>>();
+    final client = _FakeClient()
+      ..token = 'a' * 64
+      ..callOverride = (action, params) {
+        if (action == 'farmfinder.discover') return discGate.future;
+        return Future.value({});
+      };
+    addTearDown(() {
+      if (!discGate.isCompleted) discGate.complete({'overviewSummary': '', 'leaders': []});
+      client.close();
+    });
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          canWrite: true,
+          canManage: true,
+          onAuthError: (_) async {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // 1) Stage 1 실행 중 항목 추가
+    await tester.enterText(find.byKey(const Key('ff-region')), '충남 천안');
+    await tester.enterText(find.byKey(const Key('ff-crop')), '오이');
+    await tester.tap(find.byKey(const Key('ff-discover-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // 2) Stage 2 대기열 항목 추가
+    await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
+    await tester.pump();
+    await tester.enterText(find.widgetWithText(TextField, '작목반 / 단체명'), '봉항작목반');
+    await tester.enterText(find.byKey(const Key('ff-trace-farm')), '가온농장');
+    await tester.enterText(find.widgetWithText(TextField, '대표자'), '김기만');
+    await tester.enterText(find.byKey(const Key('ff-trace-region')), '천안시 동남구 병천면');
+    await tester.enterText(find.byKey(const Key('ff-trace-crop')), '오이');
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // 입력창을 다른 값으로 덮어쓴 뒤 대기열/실행 중 항목 탭 검증
+    await tester.enterText(find.byKey(const Key('ff-trace-farm')), '다른농가');
+    await tester.ensureVisible(find.byKey(const Key('ff-queue-item-0')));
+    await tester.tap(find.byKey(const Key('ff-queue-item-0')));
+    await tester.pump();
+    expect(find.text('충남 천안'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('ff-queue-item-1')));
+    await tester.tap(find.byKey(const Key('ff-queue-item-1')));
+    await tester.pump();
+    expect(find.text('가온농장'), findsOneWidget);
+    expect(find.text('김기만'), findsOneWidget);
+    expect(find.text('봉항작목반'), findsOneWidget);
+
+    discGate.complete({'overviewSummary': '완료', 'leaders': []});
+    await tester.pumpAndSettle();
+  });
 }
