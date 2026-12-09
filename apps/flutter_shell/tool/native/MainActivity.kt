@@ -96,6 +96,13 @@ class MainActivity: FlutterActivity() {
                             result.success(false)
                         }
                     }
+                    "getFilesDir" -> {
+                        try {
+                            result.success(filesDir.absolutePath)
+                        } catch (_: Exception) {
+                            result.success(null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

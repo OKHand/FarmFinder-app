@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'background_search_keepalive.dart';
 import 'client.dart';
+import 'farm_finder_history_store.dart';
 
 enum FarmFinderJobType { discover, trace }
 
@@ -31,7 +32,8 @@ class FarmFinderQueueItem {
     required this.title,
     required Map<String, dynamic> params,
     DateTime? createdAt,
-  })  : params = Map<String, dynamic>.from(params)..['jobId'] = id,
+  })  : params = Map<String, dynamic>.from(params)
+          ..putIfAbsent('jobId', () => id),
         createdAt = createdAt ?? DateTime.now();
 
   final String id;
@@ -51,6 +53,82 @@ class FarmFinderQueueItem {
   int get searchCount =>
       params['searchCount'] is num ? (params['searchCount'] as num).toInt() : 4;
   String get stageLabel => type == FarmFinderJobType.discover ? '1단계' : '2단계';
+
+  bool get isPendingAnalysis =>
+      status == FarmFinderJobStatus.done &&
+      result != null &&
+      result!['analysisStatus'] == 'pending_retry';
+
+  String get retryJobId =>
+      '${result?['retryJobId'] ?? params['jobId'] ?? id}'.trim();
+
+  String get quotaType => '${result?['quotaType'] ?? ''}'.trim();
+
+  bool get isDailyQuota => quotaType == 'daily_quota';
+
+  int get retryAfterSec => result?['retryAfterSec'] is num
+      ? (result!['retryAfterSec'] as num).toInt()
+      : 0;
+
+  DateTime? get retryAvailableAt {
+    final raw = '${result?['retryAvailableAt'] ?? ''}'.trim();
+    return raw.isEmpty ? null : DateTime.tryParse(raw);
+  }
+
+  bool get isSnapshotExpired => result?['snapshotExpired'] == true;
+
+  bool get canRetryAnalysis =>
+      isPendingAnalysis && !isSnapshotExpired && retryJobId.isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type.name,
+        'title': title,
+        'params': params,
+        'createdAt': createdAt.toIso8601String(),
+        'status': status.name,
+        if (startedAt != null) 'startedAt': startedAt!.toIso8601String(),
+        if (finishedAt != null) 'finishedAt': finishedAt!.toIso8601String(),
+        'elapsedMs': elapsedMs,
+        if (result != null) 'result': result,
+        if (errorMessage.isNotEmpty) 'errorMessage': errorMessage,
+      };
+
+  static FarmFinderQueueItem? fromJson(Map<String, dynamic> raw) {
+    final id = '${raw['id'] ?? ''}'.trim();
+    final title = '${raw['title'] ?? ''}'.trim();
+    if (id.isEmpty || title.isEmpty) return null;
+    final typeName = '${raw['type'] ?? ''}';
+    final type = typeName == FarmFinderJobType.trace.name
+        ? FarmFinderJobType.trace
+        : FarmFinderJobType.discover;
+    final rawParams = raw['params'];
+    final params = rawParams is Map
+        ? Map<String, dynamic>.from(rawParams)
+        : <String, dynamic>{};
+    final createdAt = DateTime.tryParse('${raw['createdAt'] ?? ''}');
+    final item = FarmFinderQueueItem(
+      id: id,
+      type: type,
+      title: title,
+      params: params,
+      createdAt: createdAt,
+    );
+    final statusName = '${raw['status'] ?? ''}';
+    item.status = FarmFinderJobStatus.values.firstWhere(
+      (s) => s.name == statusName,
+      orElse: () => FarmFinderJobStatus.cancelled,
+    );
+    item.startedAt = DateTime.tryParse('${raw['startedAt'] ?? ''}');
+    item.finishedAt = DateTime.tryParse('${raw['finishedAt'] ?? ''}');
+    item.elapsedMs =
+        raw['elapsedMs'] is num ? (raw['elapsedMs'] as num).toInt() : 0;
+    if (raw['result'] is Map) {
+      item.result = Map<String, dynamic>.from(raw['result'] as Map);
+    }
+    item.errorMessage = '${raw['errorMessage'] ?? ''}';
+    return item;
+  }
 }
 
 class _JobSkippedSignal implements Exception {
@@ -73,8 +151,11 @@ class FarmFinderQueueController extends ChangeNotifier {
     this.tickInterval = const Duration(milliseconds: 100),
     this.recoveryPollInterval = const Duration(seconds: 2),
     this.maxRecoveryPolls = 30,
+    this.maxStoredItems = 25,
     BackgroundSearchKeepAlive? keepAlive,
-  }) : _keepAlive = keepAlive ?? const AndroidBackgroundSearchKeepAlive();
+    FarmFinderHistoryStore? historyStore,
+  })  : _keepAlive = keepAlive ?? const AndroidBackgroundSearchKeepAlive(),
+        _historyStore = historyStore;
 
   final AppsScriptPlatformClient client;
   final Future<void> Function(Object error) onAuthError;
@@ -87,7 +168,9 @@ class FarmFinderQueueController extends ChangeNotifier {
   final Duration tickInterval;
   final Duration recoveryPollInterval;
   final int maxRecoveryPolls;
+  final int maxStoredItems;
   final BackgroundSearchKeepAlive _keepAlive;
+  final FarmFinderHistoryStore? _historyStore;
 
   static const _discThresholds = [0, 700, 2800, 4800];
   static const _traceThresholds = [0, 800, 2400, 4200, 6500];
@@ -99,6 +182,9 @@ class FarmFinderQueueController extends ChangeNotifier {
   };
 
   final List<FarmFinderQueueItem> _items = [];
+  final Set<String> _retryingAnalysisIds = {};
+  Future<void> _persistChain = Future<void>.value();
+  bool _historyRestored = false;
   int _seq = 0;
   int _activeRunToken = 0;
   bool _draining = false;
@@ -134,6 +220,13 @@ class FarmFinderQueueController extends ChangeNotifier {
 
   bool get isBusy => _draining || runningItem != null;
 
+  bool get historyRestored => _historyRestored;
+
+  bool isRetryingAnalysis(String id) => _retryingAnalysisIds.contains(id);
+
+  int get pendingAnalysisCount =>
+      _items.where((it) => it.isPendingAnalysis).length;
+
   int get queuedCount =>
       _items.where((it) => it.status == FarmFinderJobStatus.queued).length;
 
@@ -159,6 +252,8 @@ class FarmFinderQueueController extends ChangeNotifier {
   int get elapsedMs => _elapsedMs;
   String? get followJobId => _followJobId;
 
+  Future<void> flushHistory() => _persistChain;
+
   String _nextJobId(FarmFinderJobType type) {
     final prefix = type == FarmFinderJobType.discover ? 'd' : 't';
     return '${prefix}_${DateTime.now().millisecondsSinceEpoch}_${++_seq}';
@@ -166,6 +261,143 @@ class FarmFinderQueueController extends ChangeNotifier {
 
   void _safeNotify() {
     if (!_disposed) notifyListeners();
+  }
+
+  void _schedulePersist() {
+    final store = _historyStore;
+    if (store == null) return;
+    final start = _items.length > maxStoredItems
+        ? _items.length - maxStoredItems
+        : 0;
+    final snapshot = _items.sublist(start).map((e) => e.toJson()).toList();
+    _persistChain = _persistChain.then((_) async {
+      try {
+        await store.save(snapshot);
+      } catch (_) {}
+    });
+  }
+
+  Future<void> restoreHistory() async {
+    final store = _historyStore;
+    if (store == null || _historyRestored || _disposed) {
+      _historyRestored = true;
+      return;
+    }
+    _historyRestored = true;
+    List<Map<String, dynamic>> rawItems;
+    try {
+      rawItems = await store.load();
+    } catch (_) {
+      return;
+    }
+    if (_disposed || rawItems.isEmpty) return;
+
+    final existingIds = _items.map((e) => e.id).toSet();
+    final restored = <FarmFinderQueueItem>[];
+    var changed = false;
+
+    for (final raw in rawItems) {
+      final item = FarmFinderQueueItem.fromJson(raw);
+      if (item == null || existingIds.contains(item.id)) continue;
+      existingIds.add(item.id);
+      if (item.status == FarmFinderJobStatus.running) {
+        // 앱이 종료되기 직전 실행 중이던 검색은 서버에서 완료되었는지 1회 확인
+        changed = true;
+        final jobId = '${item.params['jobId'] ?? item.id}'.trim();
+        Map<String, dynamic>? recovered;
+        if (jobId.isNotEmpty && client.token != null) {
+          try {
+            final prog = await client.call(
+              'farmfinder.progress',
+              params: {'jobId': jobId, 'includeResult': true},
+            );
+            if (_disposed) return;
+            if (prog['finalResult'] is Map) {
+              recovered = Map<String, dynamic>.from(prog['finalResult'] as Map);
+            } else if (prog['partialResult'] is Map) {
+              recovered =
+                  Map<String, dynamic>.from(prog['partialResult'] as Map);
+            }
+          } catch (_) {}
+        }
+        if (recovered != null) {
+          item.status = FarmFinderJobStatus.done;
+          item.result = recovered;
+          item.finishedAt ??= DateTime.now();
+          item.errorMessage = '';
+        } else {
+          item.status = FarmFinderJobStatus.cancelled;
+          item.finishedAt ??= DateTime.now();
+          item.errorMessage = '앱 종료로 중단됨 · 다시 시도할 수 있습니다';
+        }
+      } else if (item.status == FarmFinderJobStatus.queued) {
+        changed = true;
+        item.status = FarmFinderJobStatus.cancelled;
+        item.finishedAt ??= DateTime.now();
+        item.errorMessage = '앱 종료로 대기 중단됨 · 다시 시도할 수 있습니다';
+      }
+      restored.add(item);
+    }
+
+    if (_disposed || restored.isEmpty) return;
+    _seq += restored.length;
+    _items.insertAll(0, restored);
+    if (_items.length > maxStoredItems) {
+      _items.removeRange(0, _items.length - maxStoredItems);
+      changed = true;
+    }
+    _safeNotify();
+    if (changed) {
+      _schedulePersist();
+    }
+  }
+
+  Future<bool> retryAnalyzeItem(String id) async {
+    final idx = _items.indexWhere((it) => it.id == id);
+    if (idx < 0) return false;
+    final item = _items[idx];
+    if (_retryingAnalysisIds.contains(id) || !item.canRetryAnalysis) {
+      return false;
+    }
+    final jobId = item.retryJobId;
+    _retryingAnalysisIds.add(id);
+    _safeNotify();
+    try {
+      final res = await client.call(
+        'farmfinder.retryAnalyze',
+        params: {'jobId': jobId},
+      );
+      if (_disposed) return false;
+      item.status = FarmFinderJobStatus.done;
+      item.result = res;
+      item.errorMessage = '';
+      item.finishedAt = DateTime.now();
+      _safeNotify();
+      _schedulePersist();
+      onItemCompleted?.call(item, true);
+      return true;
+    } on PlatformAuthFailure catch (e) {
+      if (_disposed) return false;
+      if (e.code == 'SNAPSHOT_EXPIRED' && item.result != null) {
+        final nextRes = Map<String, dynamic>.from(item.result!);
+        nextRes['snapshotExpired'] = true;
+        nextRes['notice'] = e.message;
+        item.result = nextRes;
+        _schedulePersist();
+      }
+      onItemFailed?.call(item, e);
+      if (_authErrorCodes.contains(e.code)) {
+        await onAuthError(e);
+      }
+      return false;
+    } catch (e) {
+      if (_disposed) return false;
+      onItemFailed?.call(item, e);
+      return false;
+    } finally {
+      _retryingAnalysisIds.remove(id);
+      _safeNotify();
+    }
   }
 
   FarmFinderQueueItem enqueue({
@@ -185,7 +417,14 @@ class FarmFinderQueueController extends ChangeNotifier {
       _followJobId = item.id;
     }
     _items.add(item);
+    if (_items.length > maxStoredItems) {
+      final dropIdx = _items.indexWhere(
+        (it) => it.status != FarmFinderJobStatus.running && it.id != item.id,
+      );
+      if (dropIdx >= 0) _items.removeAt(dropIdx);
+    }
     _safeNotify();
+    _schedulePersist();
     if (!_draining) {
       unawaited(_drainQueue());
     }
@@ -194,11 +433,14 @@ class FarmFinderQueueController extends ChangeNotifier {
 
   bool removeItem(String id) {
     final idx = _items.indexWhere((it) => it.id == id);
-    if (idx < 0 || _items[idx].status == FarmFinderJobStatus.running) {
+    if (idx < 0 ||
+        _items[idx].status == FarmFinderJobStatus.running ||
+        _retryingAnalysisIds.contains(id)) {
       return false;
     }
     _items.removeAt(idx);
     _safeNotify();
+    _schedulePersist();
     return true;
   }
 
@@ -206,12 +448,14 @@ class FarmFinderQueueController extends ChangeNotifier {
     final before = _items.length;
     _items.removeWhere(
       (it) =>
-          it.status == FarmFinderJobStatus.done ||
-          it.status == FarmFinderJobStatus.error ||
-          it.status == FarmFinderJobStatus.cancelled,
+          !_retryingAnalysisIds.contains(it.id) &&
+          (it.status == FarmFinderJobStatus.done ||
+              it.status == FarmFinderJobStatus.error ||
+              it.status == FarmFinderJobStatus.cancelled),
     );
     if (_items.length != before) {
       _safeNotify();
+      _schedulePersist();
     }
   }
 
@@ -231,6 +475,7 @@ class FarmFinderQueueController extends ChangeNotifier {
       completer.completeError(const _JobSkippedSignal());
     }
     _safeNotify();
+    _schedulePersist();
     return true;
   }
 
@@ -254,6 +499,7 @@ class FarmFinderQueueController extends ChangeNotifier {
       _followJobId = item.id;
     }
     _safeNotify();
+    _schedulePersist();
     if (!_draining) {
       unawaited(_drainQueue());
     }
@@ -719,6 +965,7 @@ class FarmFinderQueueController extends ChangeNotifier {
           );
         }
         _safeNotify();
+        _schedulePersist();
 
         try {
           final res = await _runItemCancellable(next, runToken);
@@ -732,6 +979,7 @@ class FarmFinderQueueController extends ChangeNotifier {
           next.errorMessage = '';
           final wasFollowed = _followJobId == next.id;
           _safeNotify();
+          _schedulePersist();
           onItemCompleted?.call(next, wasFollowed);
         } on _JobSkippedSignal {
           // skipCurrent() 이미 상태/사유/_lastWasSkipped 갱신 완료
@@ -747,6 +995,7 @@ class FarmFinderQueueController extends ChangeNotifier {
           next.errorMessage =
               e is PlatformAuthFailure ? e.message : '요청을 처리하지 못했습니다.';
           _safeNotify();
+          _schedulePersist();
           onItemFailed?.call(next, e);
           if (e is PlatformAuthFailure && _authErrorCodes.contains(e.code)) {
             await onAuthError(e);

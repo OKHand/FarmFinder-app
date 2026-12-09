@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../ui/hangyeol_theme.dart';
 import 'client.dart';
+import 'farm_finder_history_store.dart';
 import 'farm_finder_queue.dart';
 
 class FarmFinderPage extends StatefulWidget {
@@ -15,6 +17,7 @@ class FarmFinderPage extends StatefulWidget {
     required this.canManage,
     this.queueCooldown = const Duration(milliseconds: 1200),
     this.queueSkipCooldown = const Duration(milliseconds: 2500),
+    this.historyStore,
   });
 
   final AppsScriptPlatformClient client;
@@ -23,6 +26,7 @@ class FarmFinderPage extends StatefulWidget {
   final bool canManage;
   final Duration queueCooldown;
   final Duration queueSkipCooldown;
+  final FarmFinderHistoryStore? historyStore;
 
   @override
   State<FarmFinderPage> createState() => _FarmFinderPageState();
@@ -146,8 +150,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       onItemFailed: _onQueueItemFailed,
       cooldown: widget.queueCooldown,
       skipCooldown: widget.queueSkipCooldown,
+      historyStore: widget.historyStore ??
+          FileFarmFinderHistoryStore(storageKey: widget.client.storageKey),
     )..addListener(_onQueueChanged);
     _loadConfig();
+    unawaited(_restoreSavedHistory());
   }
 
   void _onQueueChanged() {
@@ -302,11 +309,85 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     }
   }
 
+  Future<void> _restoreSavedHistory() async {
+    await _queue.restoreHistory();
+    if (!mounted) return;
+    FarmFinderQueueItem? latestDisc;
+    FarmFinderQueueItem? latestTrace;
+    for (final it in _queue.items.reversed) {
+      if (it.status == FarmFinderJobStatus.done && it.result != null) {
+        if (it.type == FarmFinderJobType.discover && latestDisc == null) {
+          latestDisc = it;
+        } else if (it.type == FarmFinderJobType.trace && latestTrace == null) {
+          latestTrace = it;
+        }
+      }
+    }
+    if (_discResult == null && latestDisc != null) {
+      _applyDiscoverResult(latestDisc);
+    }
+    if (_traceResult == null && latestTrace != null) {
+      _applyTraceResult(latestTrace);
+    }
+  }
+
+  FarmFinderQueueItem? _findQueueItemById(String? id) {
+    if (id == null || id.isEmpty) return null;
+    for (final it in _queue.items) {
+      if (it.id == id) return it;
+    }
+    return null;
+  }
+
+  Future<void> _retryAnalyzeItem(FarmFinderQueueItem item) async {
+    if (!widget.canWrite ||
+        !item.canRetryAnalysis ||
+        _queue.isRetryingAnalysis(item.id)) {
+      return;
+    }
+    setState(() => _error = '');
+    final ok = await _queue.retryAnalyzeItem(item.id);
+    if (!mounted) return;
+    if (ok && item.result != null) {
+      if (item.type == FarmFinderJobType.discover) {
+        _applyDiscoverResult(item);
+      } else {
+        _applyTraceResult(item);
+      }
+      final stillPending = item.isPendingAnalysis;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            stillPending
+                ? 'AI가 여전히 한도 제한 중입니다. 수집 결과는 계속 보존됩니다.'
+                : '웹 검색 없이 AI 분석을 완료했습니다.',
+          ),
+        ),
+      );
+    }
+  }
+
   void _onQueueItemFailed(FarmFinderQueueItem item, Object error) {
     if (!mounted) return;
-    if (item.id == _queue.followJobId || !_queue.isBusy) {
-      setState(() => _error = item.errorMessage);
-    }
+    final msg = item.errorMessage.isNotEmpty
+        ? item.errorMessage
+        : (error is PlatformAuthFailure ? error.message : '요청을 처리하지 못했습니다.');
+    setState(() {
+      if (item.result != null) {
+        if (item.type == FarmFinderJobType.discover &&
+            item.id == _selectedDiscJobId) {
+          _discResult = item.result;
+        } else if (item.type == FarmFinderJobType.trace &&
+            item.id == _selectedTraceJobId) {
+          _traceResult = item.result;
+        }
+      }
+      if (item.id == _queue.followJobId ||
+          !_queue.isBusy ||
+          item.isPendingAnalysis) {
+        _error = msg;
+      }
+    });
   }
 
   void _skipCurrentJob() {
@@ -794,41 +875,169 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     );
   }
 
+  Widget _buildPendingAnalysisBanner({
+    required Map<String, dynamic> res,
+    required FarmFinderQueueItem? item,
+    required String stageKey,
+  }) {
+    if (res['analysisStatus'] != 'pending_retry') {
+      return const SizedBox.shrink();
+    }
+    final quotaType = '${res['quotaType'] ?? ''}'.trim();
+    final retryAfterSec = res['retryAfterSec'] is num
+        ? (res['retryAfterSec'] as num).toInt()
+        : 0;
+    final expired = res['snapshotExpired'] == true;
+    final retrying = item != null && _queue.isRetryingAnalysis(item.id);
+    final canRetry = widget.canWrite &&
+        item != null &&
+        item.canRetryAnalysis &&
+        !retrying &&
+        !expired;
+
+    String detail;
+    if (expired) {
+      detail = '저장된 수집 자료가 만료(6시간 경과)되었습니다. 새로 검색해 주세요.';
+    } else if (quotaType == 'daily_quota') {
+      detail =
+          'Gemini와 Groq의 일일 무료 할당량이 모두 소진되어 수집한 자료만 먼저 표시했습니다. 한도가 초기화되면 웹 검색을 다시 하지 않고 [분석만 다시 시도]로 이어갈 수 있습니다.';
+    } else if (retryAfterSec > 0) {
+      detail =
+          'Gemini와 Groq가 일시적인 요청 제한(429)에 걸려 수집 자료를 먼저 표시했습니다. 약 $retryAfterSec초 뒤 웹 검색 없이 [분석만 다시 시도]를 눌러 마무리하세요.';
+    } else {
+      detail =
+          '수집된 검색·검증 자료는 보존되어 있습니다. 웹 검색을 다시 실행하지 않고 [분석만 다시 시도]로 최종 분석을 이어갈 수 있습니다.';
+    }
+
+    return Card(
+      key: Key('ff-$stageKey-pending-analysis-banner'),
+      color: const Color(0xfffff8e1),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                _badge(
+                  '검색 완료 · AI 분석 대기',
+                  bg: const Color(0xffffe082),
+                  fg: const Color(0xff5d3a00),
+                ),
+                if (quotaType == 'daily_quota')
+                  _badge(
+                    '일일 한도 소진',
+                    bg: Colors.white,
+                    fg: Colors.red.shade700,
+                  )
+                else if (retryAfterSec > 0)
+                  _badge(
+                    '$retryAfterSec초 후 재시도 권장',
+                    bg: Colors.white,
+                    fg: const Color(0xff7a4f01),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              detail,
+              style: const TextStyle(fontSize: 12, color: Color(0xff5d3a00)),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              key: Key('ff-$stageKey-retry-analyze-btn'),
+              onPressed: canRetry ? () => _retryAnalyzeItem(item) : null,
+              icon: retrying
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.auto_fix_high, size: 16),
+              label: Text(
+                retrying
+                    ? 'AI 분석 재시도 중 (웹 검색 0회)…'
+                    : (expired ? '수집 자료 만료됨' : '분석만 다시 시도 (웹 검색 0회)'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildQueueItemTile(FarmFinderQueueItem item, int index) {
     final isOpen = item.status == FarmFinderJobStatus.done &&
         ((_stage == 0 && item.type == FarmFinderJobType.discover && item.id == _selectedDiscJobId) ||
             (_stage == 1 && item.type == FarmFinderJobType.trace && item.id == _selectedTraceJobId));
+    final isPendingAnalysis = item.isPendingAnalysis;
+    final isRetryingAnalysis = _queue.isRetryingAnalysis(item.id);
 
     Widget leadingIcon;
-    switch (item.status) {
-      case FarmFinderJobStatus.queued:
-        leadingIcon = const Icon(Icons.schedule, size: 16, color: kHangyeolMuted);
-      case FarmFinderJobStatus.running:
-        leadingIcon = const SizedBox(
-          width: 14,
-          height: 14,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        );
-      case FarmFinderJobStatus.done:
-        leadingIcon = const Icon(Icons.check_circle, size: 16, color: kHangyeolPrimary);
-      case FarmFinderJobStatus.error:
-        leadingIcon = Icon(Icons.error_outline, size: 16, color: Colors.red.shade700);
-      case FarmFinderJobStatus.cancelled:
-        leadingIcon = const Icon(Icons.cancel_outlined, size: 16, color: kHangyeolMuted);
+    if (isRetryingAnalysis) {
+      leadingIcon = const SizedBox(
+        width: 14,
+        height: 14,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    } else if (isPendingAnalysis) {
+      leadingIcon = const Icon(
+        Icons.hourglass_top_rounded,
+        size: 16,
+        color: Color(0xffb26a00),
+      );
+    } else {
+      switch (item.status) {
+        case FarmFinderJobStatus.queued:
+          leadingIcon = const Icon(Icons.schedule, size: 16, color: kHangyeolMuted);
+        case FarmFinderJobStatus.running:
+          leadingIcon = const SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          );
+        case FarmFinderJobStatus.done:
+          leadingIcon = const Icon(Icons.check_circle, size: 16, color: kHangyeolPrimary);
+        case FarmFinderJobStatus.error:
+          leadingIcon = Icon(Icons.error_outline, size: 16, color: Colors.red.shade700);
+        case FarmFinderJobStatus.cancelled:
+          leadingIcon = const Icon(Icons.cancel_outlined, size: 16, color: kHangyeolMuted);
+      }
     }
 
     String subtitle;
-    switch (item.status) {
-      case FarmFinderJobStatus.queued:
-        subtitle = '대기 중 · ${item.searchCount}회 검색';
-      case FarmFinderJobStatus.running:
-        subtitle = '진행 중 · ${_formatDuration(_queue.elapsedMs)}';
-      case FarmFinderJobStatus.done:
-        subtitle = '완료 · ${_formatDuration(item.elapsedMs)}';
-      case FarmFinderJobStatus.error:
-        subtitle = item.errorMessage.isNotEmpty ? '실패 · ${item.errorMessage}' : '실패';
-      case FarmFinderJobStatus.cancelled:
-        subtitle = '중단됨 · ${_formatDuration(item.elapsedMs)}';
+    if (isRetryingAnalysis) {
+      subtitle = 'AI 분석 재시도 중 (웹 검색 0회)…';
+    } else if (isPendingAnalysis) {
+      if (item.isSnapshotExpired) {
+        subtitle = '수집 자료 만료됨 · 새로 검색 필요';
+      } else if (item.isDailyQuota) {
+        subtitle = '검색 완료 · AI 분석 대기 (일일 한도 소진)';
+      } else if (item.retryAfterSec > 0) {
+        subtitle = '검색 완료 · AI 분석 대기 (${item.retryAfterSec}초 후 권장)';
+      } else {
+        subtitle = '검색 완료 · AI 분석 대기';
+      }
+    } else {
+      switch (item.status) {
+        case FarmFinderJobStatus.queued:
+          subtitle = '대기 중 · ${item.searchCount}회 검색';
+        case FarmFinderJobStatus.running:
+          subtitle = '진행 중 · ${_formatDuration(_queue.elapsedMs)}';
+        case FarmFinderJobStatus.done:
+          subtitle = '완료 · ${_formatDuration(item.elapsedMs)}';
+        case FarmFinderJobStatus.error:
+          subtitle = item.errorMessage.isNotEmpty ? '실패 · ${item.errorMessage}' : '실패';
+        case FarmFinderJobStatus.cancelled:
+          subtitle = item.errorMessage.isNotEmpty
+              ? item.errorMessage
+              : '중단됨 · ${_formatDuration(item.elapsedMs)}';
+      }
     }
 
     final stageBg = item.type == FarmFinderJobType.discover
@@ -896,7 +1105,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                           fontSize: 11,
                           color: item.status == FarmFinderJobStatus.error
                               ? Colors.red.shade700
-                              : kHangyeolMuted,
+                              : (isPendingAnalysis
+                                  ? const Color(0xff8a5a00)
+                                  : kHangyeolMuted),
                         ),
                       ),
                     ],
@@ -927,7 +1138,35 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                       style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                     ),
                   )
-                else if (item.status == FarmFinderJobStatus.error ||
+                else if (isPendingAnalysis) ...[
+                  TextButton(
+                    key: Key('ff-queue-retry-analyze-$index'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xff8a5a00),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: widget.canWrite &&
+                            item.canRetryAnalysis &&
+                            !isRetryingAnalysis
+                        ? () => _retryAnalyzeItem(item)
+                        : null,
+                    child: Text(
+                      isRetryingAnalysis ? '분석 중…' : '분석 재시도',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(
+                    key: Key('ff-queue-remove-$index'),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    padding: EdgeInsets.zero,
+                    tooltip: '목록에서 제거',
+                    icon: const Icon(Icons.close, size: 17, color: kHangyeolMuted),
+                    onPressed: isRetryingAnalysis ? null : () => _queue.removeItem(item.id),
+                  ),
+                ] else if (item.status == FarmFinderJobStatus.error ||
                     item.status == FarmFinderJobStatus.cancelled) ...[
                   IconButton(
                     key: Key('ff-queue-retry-$index'),
@@ -967,6 +1206,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     final summaryParts = <String>[
       if (running != null) '진행 1',
       if (_queue.queuedCount > 0) '대기 ${_queue.queuedCount}',
+      if (_queue.pendingAnalysisCount > 0) '분석대기 ${_queue.pendingAnalysisCount}',
       if (_queue.doneCount > 0) '완료 ${_queue.doneCount}',
       if (_queue.failedCount > 0) '실패 ${_queue.failedCount}',
       if (cancelledCount > 0) '중단 $cancelledCount',
@@ -985,10 +1225,10 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.playlist_play, size: 18, color: kHangyeolPrimary),
+                      const Icon(Icons.history, size: 18, color: kHangyeolPrimary),
                       const SizedBox(width: 6),
                       const Text(
-                        '검색 대기열',
+                        '검색 기록 · 대기열',
                         style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
                       ),
                       const SizedBox(width: 6),
@@ -1008,7 +1248,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                           onPressed: _queue.clearFinished,
-                          child: const Text('완료 정리', style: TextStyle(fontSize: 12)),
+                          child: const Text('기록 정리', style: TextStyle(fontSize: 12)),
                         ),
                       IconButton(
                         visualDensity: VisualDensity.compact,
@@ -1359,6 +1599,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
             res['traceSteps'] as List? ?? [],
             totalDurationMs: usage['totalDurationMs'] is num ? (usage['totalDurationMs'] as num).toInt() : null,
           ),
+          _buildPendingAnalysisBanner(
+            res: res,
+            item: _findQueueItemById(_selectedDiscJobId),
+            stageKey: 'disc',
+          ),
           if ((res['notice'] as String? ?? '').isNotEmpty)
             Card(
               color: const Color(0xfffff8e1),
@@ -1378,7 +1623,13 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      _badge(res['fromCache'] == true ? '캐시 재사용(0토큰)' : '신규 탐색'),
+                      _badge(
+                        res['retriedAnalyze'] == true
+                            ? 'AI 재분석 완료(웹 검색 0회)'
+                            : (res['fromCache'] == true ? '캐시 재사용(0토큰)' : '신규 탐색'),
+                      ),
+                      if (res['partialSearch'] == true)
+                        _badge('부분 검색', bg: const Color(0xfffff3cd), fg: const Color(0xff8a5a00)),
                       _badge('Gemini ${usage['geminiCalls'] ?? 0}회 · 외부 ${usage['externalCalls'] ?? 0}회', bg: Colors.white, fg: kHangyeolInk),
                       if ((usage['totalTokens'] as num? ?? 0) > 0)
                         _badge('토큰 ${usage['totalTokens']}', bg: Colors.white, fg: kHangyeolMuted),
@@ -1655,6 +1906,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 ? ((res['usageSummary'] as Map)['totalDurationMs'] as num).toInt()
                 : null,
           ),
+          _buildPendingAnalysisBanner(
+            res: res,
+            item: _findQueueItemById(_selectedTraceJobId),
+            stageKey: 'trace',
+          ),
           if ((res['notice'] as String? ?? '').isNotEmpty)
             Card(
               color: const Color(0xfffff8e1),
@@ -1674,7 +1930,13 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      _badge(res['fromCache'] == true ? '캐시 재사용(0토큰)' : '신규 추적'),
+                      _badge(
+                        res['retriedAnalyze'] == true
+                            ? 'AI 재분석 완료(웹 검색 0회)'
+                            : (res['fromCache'] == true ? '캐시 재사용(0토큰)' : '신규 추적'),
+                      ),
+                      if (res['partialSearch'] == true)
+                        _badge('부분 검색', bg: const Color(0xfffff3cd), fg: const Color(0xff8a5a00)),
                       _badge('Gemini ${usage['geminiCalls'] ?? 0}회 · 외부 ${usage['externalCalls'] ?? 0}회', bg: Colors.white, fg: kHangyeolInk),
                       if ((res['planId'] as String? ?? '').isNotEmpty)
                         _badge('전략 ${res['planId']}', bg: Colors.white, fg: kHangyeolMuted),

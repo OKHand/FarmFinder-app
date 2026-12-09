@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:farmfinder_app/src/serverless/background_search_keepalive.dart';
 import 'package:farmfinder_app/src/serverless/client.dart';
+import 'package:farmfinder_app/src/serverless/farm_finder_history_store.dart';
 import 'package:farmfinder_app/src/serverless/farm_finder_queue.dart';
 
 class _QueueTestClient extends AppsScriptPlatformClient {
@@ -507,6 +509,168 @@ void main() {
     expect(progressPolls, 3);
     expect(keepAliveEvents.any((e) => e.startsWith('update:')), isTrue);
     expect(keepAliveEvents.last, 'stop');
+  });
+
+  test('FileFarmFinderHistoryStore가 로컬 JSON 파일에 검색 기록을 저장하고 복원한다', () async {
+    final tmpDir = await Directory.systemTemp.createTemp('ff_hist_test_');
+    addTearDown(() async {
+      if (await tmpDir.exists()) {
+        await tmpDir.delete(recursive: true);
+      }
+    });
+
+    final store = FileFarmFinderHistoryStore(
+      storageKey: 'farmfinder.session.test',
+      directoryResolver: () async => tmpDir.path,
+    );
+    expect(await store.load(), isEmpty);
+
+    await store.save([
+      {
+        'id': 't_1',
+        'type': 'trace',
+        'title': '의성 · 푸른들농원',
+        'status': 'done',
+      },
+    ]);
+
+    final reloaded = FileFarmFinderHistoryStore(
+      storageKey: 'farmfinder.session.test',
+      directoryResolver: () async => tmpDir.path,
+    );
+    final items = await reloaded.load();
+    expect(items.length, 1);
+    expect(items.first['title'], '의성 · 푸른들농원');
+  });
+
+  test('앱을 완전히 닫았다 열어도 검색 기록이 유지되고 웹 검색 0회로 분석만 재시도(중복 탭 방지)한다',
+      () async {
+    final store = MemoryFarmFinderHistoryStore();
+
+    // 1차 실행: Gemini+Groq 429로 분석 대기 상태 + 실패한 검색 1건
+    final client1 = _QueueTestClient()..token = 'a' * 64;
+    addTearDown(client1.close);
+    client1.handler = (action, params) async {
+      if (action == 'farmfinder.trace') {
+        return {
+          'summary': '푸른들농원 수집 단서 기반 결과입니다.',
+          'analysisStatus': 'pending_retry',
+          'retryJobId': 'job-429-01',
+          'quotaType': 'rate_limit',
+          'retryAfterSec': 45,
+          'candidates': [
+            {
+              'farmName': '푸른들농원',
+              'roadAddress': '경상북도 의성군 안계면 용기길 15',
+              'phone': '054-861-2233',
+              'verificationStatus': '추정',
+              'confidenceScore': 75,
+            },
+          ],
+          'usageSummary': {'geminiCalls': 1, 'externalCalls': 3},
+        };
+      }
+      if (action == 'farmfinder.discover') {
+        throw PlatformAuthFailure('SERVER_ERROR', '임시 오류');
+      }
+      return {};
+    };
+
+    final queue1 = FarmFinderQueueController(
+      client: client1,
+      onAuthError: (_) async {},
+      cooldown: Duration.zero,
+      skipCooldown: Duration.zero,
+      pollInterval: const Duration(hours: 1),
+      tickInterval: const Duration(hours: 1),
+      historyStore: store,
+    );
+    final traceItem = queue1.enqueue(
+      type: FarmFinderJobType.trace,
+      title: '경북 의성 · 푸른들농원',
+      params: {'farmName': '푸른들농원', 'region': '경북 의성'},
+    );
+    queue1.enqueue(
+      type: FarmFinderJobType.discover,
+      title: '경북 안동 · 사과',
+      params: {'region': '경북 안동', 'cropItem': '사과'},
+    );
+    await pumpEventQueue();
+    await queue1.flushHistory();
+    expect(traceItem.isPendingAnalysis, isTrue);
+    expect(queue1.items.length, 2);
+
+    // 앱 완전 종료 시뮬레이션
+    queue1.dispose();
+
+    // 2차 실행: 새 컨트롤러에서 이전 검색 기록 복원 후 [분석만 다시 시도] 더블탭
+    final client2 = _QueueTestClient()..token = 'a' * 64;
+    addTearDown(client2.close);
+    final retryCompleter = Completer<Map<String, dynamic>>();
+    client2.handler = (action, params) {
+      if (action == 'farmfinder.retryAnalyze') {
+        expect(params['jobId'], 'job-429-01');
+        return retryCompleter.future;
+      }
+      return Future.value({});
+    };
+
+    final queue2 = FarmFinderQueueController(
+      client: client2,
+      onAuthError: (_) async {},
+      cooldown: Duration.zero,
+      skipCooldown: Duration.zero,
+      pollInterval: const Duration(hours: 1),
+      tickInterval: const Duration(hours: 1),
+      historyStore: store,
+    );
+    addTearDown(queue2.dispose);
+
+    await queue2.restoreHistory();
+    expect(queue2.items.length, 2);
+    expect(queue2.items[0].title, '경북 의성 · 푸른들농원');
+    expect(queue2.items[0].isPendingAnalysis, isTrue);
+    expect(queue2.items[0].retryAfterSec, 45);
+    expect(queue2.items[1].status, FarmFinderJobStatus.error);
+    expect(queue2.items[1].title, '경북 안동 · 사과');
+
+    // 분석 재시도를 동시에 두 번 호출해도 서버 호출은 1회만 발생
+    final f1 = queue2.retryAnalyzeItem(queue2.items[0].id);
+    final f2 = queue2.retryAnalyzeItem(queue2.items[0].id);
+    expect(queue2.isRetryingAnalysis(queue2.items[0].id), isTrue);
+
+    retryCompleter.complete({
+      'summary': '웹 검색 0회 재분석 완료',
+      'analysisStatus': 'done',
+      'retriedAnalyze': true,
+      'candidates': [
+        {
+          'farmName': '푸른들농원',
+          'roadAddress': '경상북도 의성군 안계면 용기길 15',
+          'phone': '054-861-2233',
+          'verificationStatus': '추정',
+          'confidenceScore': 78,
+        },
+      ],
+      'usageSummary': {'geminiCalls': 1, 'externalCalls': 0},
+    });
+    expect(await f1, isTrue);
+    expect(await f2, isFalse);
+    await queue2.flushHistory();
+
+    expect(
+      client2.calls.where((c) => c.action == 'farmfinder.retryAnalyze').length,
+      1,
+    );
+    expect(
+      client2.calls.where(
+        (c) => c.action == 'farmfinder.trace' || c.action == 'farmfinder.discover',
+      ),
+      isEmpty,
+    );
+    expect(queue2.items[0].isPendingAnalysis, isFalse);
+    expect(queue2.items[0].result?['retriedAnalyze'], isTrue);
+    expect(queue2.items[0].result?['summary'], '웹 검색 0회 재분석 완료');
   });
 }
 

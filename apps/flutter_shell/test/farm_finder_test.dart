@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:farmfinder_app/src/serverless/client.dart';
 import 'package:farmfinder_app/src/serverless/farm_finder.dart';
+import 'package:farmfinder_app/src/serverless/farm_finder_history_store.dart';
 import 'package:farmfinder_app/src/serverless/farm_finder_settings.dart';
 
 class _FakeClient extends AppsScriptPlatformClient {
@@ -513,5 +514,174 @@ void main() {
     expect(fbCall.params?['effectiveKeywords'], '스마트스토어');
     expect(fbCall.params?['answerMemo'], '정확한 농가 도로명주소 확인');
     expect(find.text('5점 저장됨'), findsOneWidget);
+  });
+
+  testWidgets('persists search history across full app close/reopen and retries AI analysis with 0 web searches', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1500);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final sharedStore = MemoryFarmFinderHistoryStore();
+
+    // 1차 실행: 2단계 추적에서 Gemini+Groq 모두 429 -> 분석 대기 상태
+    final client1 = _FakeClient()..token = 'a' * 64;
+    addTearDown(client1.close);
+    client1.callOverride = (action, params) async {
+      if (action == 'farmfinder.trace') {
+        return {
+          'traceId': 'trc-429-01',
+          'algoVersion': 'ff-algo-1.4',
+          'planId': 'farm_v2',
+          'analysisStatus': 'pending_retry',
+          'retryJobId': 'job-snap-429',
+          'quotaType': 'rate_limit',
+          'retryAfterSec': 45,
+          'summary': '푸른들농원 수집 단서 기반 결과입니다.',
+          'candidates': [
+            {
+              'cropGroupName': '',
+              'farmName': '푸른들농원',
+              'representative': '박민수',
+              'cropItem': '사과',
+              'roadAddress': '경상북도 의성군 안계면 용기길 15',
+              'jibunAddress': '경상북도 의성군 안계면 용기리 210',
+              'postalCode': '37310',
+              'phone': '054-861-2233',
+              'verificationStatus': '추정',
+              'confidenceScore': 75,
+              'reasoningSummary': 'AI 요약 생략 · 주소 API 상위 검증 후보',
+              'sourceUrls': ['https://farm.example.kr/pureun'],
+            },
+          ],
+          'verifiedAddresses': [],
+          'traceSteps': [],
+          'fromCache': false,
+          'usageSummary': {'geminiCalls': 1, 'externalCalls': 3, 'model': 'gemini-2.5-flash'},
+        };
+      }
+      return {};
+    };
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          key: const ValueKey('session-1'),
+          client: client1,
+          onAuthError: (_) async {},
+          canWrite: true,
+          canManage: true,
+          queueCooldown: Duration.zero,
+          queueSkipCooldown: Duration.zero,
+          historyStore: sharedStore,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('ff-trace-farm')), '푸른들농원');
+    await tester.enterText(find.byKey(const Key('ff-trace-region')), '경북 의성');
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ff-trace-pending-analysis-banner')), findsOneWidget);
+    expect(find.text('검색 완료 · AI 분석 대기'), findsOneWidget);
+    expect(find.text('분석만 다시 시도 (웹 검색 0회)'), findsOneWidget);
+
+    // 앱 완전 종료 (위젯 트리에서 제거)
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+
+    // 앱 재실행: 새 클라이언트 + 새 FarmFinderPage (같은 로컬 저장소만 공유)
+    final client2 = _FakeClient()..token = 'a' * 64;
+    addTearDown(client2.close);
+    client2.callOverride = (action, params) async {
+      if (action == 'farmfinder.retryAnalyze') {
+        expect(params?['jobId'], 'job-snap-429');
+        return {
+          'traceId': 'trc-429-02',
+          'algoVersion': 'ff-algo-1.4',
+          'planId': 'farm_v2',
+          'analysisStatus': 'done',
+          'retriedAnalyze': true,
+          'summary': '재시도 AI 분석으로 푸른들농원을 최종 정리했습니다.',
+          'candidates': [
+            {
+              'cropGroupName': '',
+              'farmName': '푸른들농원',
+              'representative': '박민수',
+              'cropItem': '사과',
+              'roadAddress': '경상북도 의성군 안계면 용기길 15',
+              'jibunAddress': '경상북도 의성군 안계면 용기리 210',
+              'postalCode': '37310',
+              'phone': '054-861-2233',
+              'verificationStatus': '추정',
+              'confidenceScore': 78,
+              'reasoningSummary': '네이버·웹페이지·행안부 주소 교차 일치',
+              'sourceUrls': ['https://farm.example.kr/pureun'],
+            },
+          ],
+          'verifiedAddresses': [],
+          'traceSteps': [],
+          'fromCache': false,
+          'usageSummary': {'geminiCalls': 1, 'externalCalls': 0, 'model': 'gemini-2.5-flash'},
+        };
+      }
+      return {};
+    };
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          key: const ValueKey('session-2'),
+          client: client2,
+          onAuthError: (_) async {},
+          canWrite: true,
+          canManage: true,
+          queueCooldown: Duration.zero,
+          queueSkipCooldown: Duration.zero,
+          historyStore: sharedStore,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // 재실행 직후 이전 검색 기록 카드가 그대로 복원되어 보여야 함
+    expect(find.byKey(const Key('ff-queue-card')), findsOneWidget);
+    expect(find.byKey(const Key('ff-queue-item-0')), findsOneWidget);
+    expect(find.textContaining('푸른들농원'), findsWidgets);
+
+    // 기록 항목을 눌러 2단계 수집 결과 + [분석만 다시 시도] 배너 확인
+    await tester.ensureVisible(find.byKey(const Key('ff-queue-item-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ff-queue-item-0')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ff-trace-pending-analysis-banner')), findsOneWidget);
+    expect(find.text('경상북도 의성군 안계면 용기길 15'), findsOneWidget);
+
+    // [분석만 다시 시도] 탭 -> 웹 검색 0회로 최종 분석 완료
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-retry-analyze-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ff-trace-retry-analyze-btn')));
+    await tester.pumpAndSettle();
+
+    expect(
+      client2.calls.where((c) => c.action == 'farmfinder.retryAnalyze').length,
+      1,
+    );
+    expect(
+      client2.calls.where(
+        (c) => c.action == 'farmfinder.trace' || c.action == 'farmfinder.discover',
+      ),
+      isEmpty,
+    );
+    expect(find.byKey(const Key('ff-trace-pending-analysis-banner')), findsNothing);
+    expect(find.text('AI 재분석 완료(웹 검색 0회)'), findsOneWidget);
+    expect(find.text('재시도 AI 분석으로 푸른들농원을 최종 정리했습니다.'), findsOneWidget);
   });
 }
