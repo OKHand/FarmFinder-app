@@ -173,7 +173,6 @@ class FarmFinderQueueController extends ChangeNotifier {
   final FarmFinderHistoryStore? _historyStore;
 
   static const _discThresholds = [0, 700, 2800, 4800];
-  static const _traceThresholds = [0, 800, 2400, 4200, 6500];
   static const _authErrorCodes = {
     'AUTH_REQUIRED',
     'SESSION_EXPIRED',
@@ -630,50 +629,21 @@ class FarmFinderQueueController extends ChangeNotifier {
     _polling = false;
     _useServerProgress = false;
     final count = item.searchCount;
+    _thresholds = const [0];
     if (item.type == FarmFinderJobType.discover) {
       final region = '${item.params['region'] ?? ''}'.trim();
       final crop = '${item.params['cropItem'] ?? ''}'.trim();
-      _thresholds = _discThresholds;
       _liveSteps = [
         FarmFinderLiveStep(
-          title: '검색 조건 · 키워드 준비',
-          detail: '$region · $crop · 최대 $count회 검색',
-        ),
-        FarmFinderLiveStep(
-          title: '웹 · 뉴스 검색',
-          detail: 'Google 뉴스 RSS · Tavily · 네이버 등 최대 $count회 탐색 중',
-        ),
-        FarmFinderLiveStep(
-          title: 'GAP 공식 인증 대조',
-          detail: '국립농산물품질관리원 GAP 인증 조직·품목 조회 중',
-        ),
-        FarmFinderLiveStep(
-          title: 'AI 분석 · 대표 조직 정리',
-          detail: '수집된 근거를 중복 없이 대표 조직·농가로 정리 중',
+          title: '서버 검색 준비 중',
+          detail: '$region · $crop · 최대 $count회 검색 요청 중',
         ),
       ];
     } else {
-      _thresholds = _traceThresholds;
       _liveSteps = [
         FarmFinderLiveStep(
-          title: '추적 대상 · GAP 공식 대조',
-          detail: '${item.title} · 최대 $count회 검색',
-        ),
-        FarmFinderLiveStep(
-          title: '웹 · 네이버 · Serper 추적',
-          detail: '주소·연락처 단서가 포함된 블로그·웹 문서 수집 중',
-        ),
-        FarmFinderLiveStep(
-          title: '웹페이지 본문 추출 · 단서 수집',
-          detail: '수집된 URL 본문에서 대표자·법인·주소 단서 추출 중',
-        ),
-        FarmFinderLiveStep(
-          title: '꼬리물기 재검색 · 주소 검증',
-          detail: '부족한 주소·연락처를 새 단서로 재검색 및 도로명 API 검증 중',
-        ),
-        FarmFinderLiveStep(
-          title: 'AI 교차 검증 · 후보 정리',
-          detail: '공공기관 주소 제외 및 최종 후보 정리 중',
+          title: '서버 추적 준비 중',
+          detail: '${item.title} · 최대 $count회 검색 요청 중',
         ),
       ];
     }
