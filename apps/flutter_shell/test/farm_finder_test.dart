@@ -280,6 +280,7 @@ void main() {
 
     expect(find.text('Gemini 연결됨'), findsOneWidget);
     expect(find.text('Groq 보조 미설정'), findsOneWidget);
+    expect(find.text('OpenRouter 보조 미설정'), findsOneWidget);
     expect(find.text('Tavily 미설정'), findsOneWidget);
     expect(find.text('DuckDuckGo 연결됨'), findsOneWidget);
     expect(find.text('SearXNG 미설정'), findsOneWidget);
@@ -288,6 +289,10 @@ void main() {
     await tester.scrollUntilVisible(groqModelField, 200, scrollable: find.byType(Scrollable).first);
     await tester.enterText(groqModelField, 'meta-llama/llama-4-scout-17b-16e-instruct');
 
+    final orModelField = find.byKey(const Key('ff-setting-openrouter-model'));
+    await tester.scrollUntilVisible(orModelField, 200, scrollable: find.byType(Scrollable).first);
+    await tester.enterText(orModelField, 'openrouter/free');
+
     final discKwField = find.byKey(const Key('ff-setting-discover-keywords'));
     await tester.scrollUntilVisible(discKwField, 200, scrollable: find.byType(Scrollable).first);
     await tester.enterText(discKwField, '선도농가 연구회');
@@ -295,6 +300,10 @@ void main() {
     final groqField = find.widgetWithText(TextField, 'Groq API 키 (Gemini 한도 초과 시 보조 · 선택)');
     await tester.scrollUntilVisible(groqField, 200, scrollable: find.byType(Scrollable).first);
     await tester.enterText(groqField, 'gsk_test_key_1234');
+
+    final orField = find.widgetWithText(TextField, 'OpenRouter API 키 (Gemini·Groq 실패 시 · 선택)');
+    await tester.scrollUntilVisible(orField, 200, scrollable: find.byType(Scrollable).first);
+    await tester.enterText(orField, 'sk-or-v1-test-key-1234');
 
     final tavilyField = find.widgetWithText(TextField, 'Tavily 웹 검색 API 키 (우선 사용 · 선택)');
     await tester.scrollUntilVisible(tavilyField, 200, scrollable: find.byType(Scrollable).first);
@@ -310,6 +319,8 @@ void main() {
     final cfgCall = client.calls.lastWhere((c) => c.action == 'farmfinder.configure');
     expect(cfgCall.params?['groqModel'], 'meta-llama/llama-4-scout-17b-16e-instruct');
     expect(cfgCall.params?['groqApiKey'], 'gsk_test_key_1234');
+    expect(cfgCall.params?['openrouterModel'], 'openrouter/free');
+    expect(cfgCall.params?['openrouterApiKey'], 'sk-or-v1-test-key-1234');
     expect(cfgCall.params?['discoverKeywords'], '선도농가 연구회');
     expect(cfgCall.params?['tavilyApiKey'], 'tvly-test-key-1234');
     expect(cfgCall.params?['searxngUrl'], 'https://searx.example.org');
@@ -320,7 +331,7 @@ void main() {
     await tester.tap(find.byKey(const Key('ff-settings-diagnose')));
     await tester.pumpAndSettle();
     final diagCall = client.calls.lastWhere((c) => c.action == 'farmfinder.diagnose');
-    expect((diagCall.params?['keys'] as List), containsAll(['groq', 'tavily', 'duckduckgo', 'searxng']));
+    expect((diagCall.params?['keys'] as List), containsAll(['groq', 'openrouter', 'tavily', 'duckduckgo', 'searxng']));
     await tester.scrollUntilVisible(find.text('Gemini API · 정상'), 300, scrollable: find.byType(Scrollable).first);
     expect(find.text('Gemini API · 정상'), findsOneWidget);
   });

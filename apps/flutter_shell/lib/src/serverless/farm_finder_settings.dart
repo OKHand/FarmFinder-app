@@ -23,6 +23,7 @@ class FarmFinderSettingsPage extends StatefulWidget {
 class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _modelCtrl = TextEditingController();
   final _groqModelCtrl = TextEditingController();
+  final _openrouterModelCtrl = TextEditingController();
   final _sheetIdCtrl = TextEditingController();
   final _sheetTabCtrl = TextEditingController();
   final _discoverKeywordsCtrl = TextEditingController();
@@ -34,7 +35,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _searxngUrlCtrl = TextEditingController();
   final _geminiCtrl = TextEditingController();
   final _groqCtrl = TextEditingController();
-  final _githubCtrl = TextEditingController();
+  final _openrouterCtrl = TextEditingController();
   final _naverIdCtrl = TextEditingController();
   final _naverSecretCtrl = TextEditingController();
   final _serperCtrl = TextEditingController();
@@ -51,7 +52,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   bool _analyzingLogs = false;
   bool _clearGemini = false;
   bool _clearGroq = false;
-  bool _clearGithub = false;
+  bool _clearOpenrouter = false;
   bool _clearNaver = false;
   bool _clearSerper = false;
   bool _clearTavily = false;
@@ -71,6 +72,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   void dispose() {
     _modelCtrl.dispose();
     _groqModelCtrl.dispose();
+    _openrouterModelCtrl.dispose();
     _sheetIdCtrl.dispose();
     _sheetTabCtrl.dispose();
     _discoverKeywordsCtrl.dispose();
@@ -82,7 +84,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     _searxngUrlCtrl.dispose();
     _geminiCtrl.dispose();
     _groqCtrl.dispose();
-    _githubCtrl.dispose();
+    _openrouterCtrl.dispose();
     _naverIdCtrl.dispose();
     _naverSecretCtrl.dispose();
     _serperCtrl.dispose();
@@ -123,6 +125,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _config = cfg;
       _modelCtrl.text = (cfg['geminiModel'] as String?) ?? 'gemini-4-hydrogen';
       _groqModelCtrl.text = (cfg['groqModel'] as String?) ?? 'openai/gpt-oss-20b';
+      _openrouterModelCtrl.text = (cfg['openrouterModel'] as String?) ?? 'openrouter/free';
       _sheetIdCtrl.text = (cfg['googleSheetId'] as String?) ?? '';
       _sheetTabCtrl.text = (cfg['googleSheetTab'] as String?) ?? '탐색결과';
       _discoverKeywordsCtrl.text = (cfg['discoverKeywords'] as String?) ?? '작목반 대표 농가';
@@ -145,6 +148,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       final params = <String, dynamic>{
         'geminiModel': _modelCtrl.text.trim(),
         'groqModel': _groqModelCtrl.text.trim(),
+        'openrouterModel': _openrouterModelCtrl.text.trim(),
         'googleSheetId': _sheetIdCtrl.text.trim(),
         'googleSheetTab': _sheetTabCtrl.text.trim(),
         'discoverKeywords': _discoverKeywordsCtrl.text.trim(),
@@ -157,7 +161,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
         if (_clearWebhook) 'clearWebhook': true else if (_webhookCtrl.text.trim().isNotEmpty) 'webhookUrl': _webhookCtrl.text.trim(),
         if (_clearGemini) 'clearGemini': true else if (_geminiCtrl.text.trim().isNotEmpty) 'geminiApiKey': _geminiCtrl.text.trim(),
         if (_clearGroq) 'clearGroq': true else if (_groqCtrl.text.trim().isNotEmpty) 'groqApiKey': _groqCtrl.text.trim(),
-        if (_clearGithub) 'clearGithub': true else if (_githubCtrl.text.trim().isNotEmpty) 'githubToken': _githubCtrl.text.trim(),
+        if (_clearOpenrouter) 'clearOpenrouter': true else if (_openrouterCtrl.text.trim().isNotEmpty) 'openrouterApiKey': _openrouterCtrl.text.trim(),
         if (_clearNaver)
           'clearNaver': true
         else ...{
@@ -174,7 +178,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _webhookCtrl.clear();
       _geminiCtrl.clear();
       _groqCtrl.clear();
-      _githubCtrl.clear();
+      _openrouterCtrl.clear();
       _naverIdCtrl.clear();
       _naverSecretCtrl.clear();
       _serperCtrl.clear();
@@ -183,7 +187,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _jusoCtrl.clear();
       _clearGemini = false;
       _clearGroq = false;
-      _clearGithub = false;
+      _clearOpenrouter = false;
       _clearNaver = false;
       _clearSerper = false;
       _clearTavily = false;
@@ -210,7 +214,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     });
     try {
       final res = await widget.client.call('farmfinder.diagnose', params: {
-        'keys': ['gemini', 'groq', 'github', 'tavily', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'atfis', 'juso', 'sheets'],
+        'keys': ['gemini', 'groq', 'openrouter', 'tavily', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'atfis', 'juso', 'sheets'],
       });
       if (!mounted) return;
       setState(() {
@@ -474,7 +478,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   children: [
                     _statusBadge('Gemini', envStatus['gemini'] == true),
                     _statusBadge('Groq 보조', envStatus['groq'] == true),
-                    _statusBadge('GitHub Models', envStatus['github'] == true),
+                    _statusBadge('OpenRouter 보조', envStatus['openrouter'] == true),
                     _statusBadge('Tavily', envStatus['tavily'] == true),
                     _statusBadge('DuckDuckGo', (envStatus['duckduckgo'] as bool?) ?? true),
                     _statusBadge('SearXNG', envStatus['searxng'] == true),
@@ -508,6 +512,15 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   decoration: const InputDecoration(
                     labelText: 'Groq 보조 모델 (예: openai/gpt-oss-20b)',
                     hintText: 'openai/gpt-oss-20b',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('ff-setting-openrouter-model'),
+                  controller: _openrouterModelCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'OpenRouter 보조 모델 (예: openrouter/free)',
+                    hintText: 'openrouter/free',
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -625,12 +638,12 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                 ),
                 const SizedBox(height: 10),
                 _secretField(
-                  controller: _githubCtrl,
-                  label: 'GitHub Models 토큰 (Gemini·Groq 실패 시)',
-                  configured: envStatus['github'] == true,
-                  clearFlag: _clearGithub,
-                  onClearChanged: (v) => _clearGithub = v,
-                  hint: 'Models 읽기 권한이 있는 토큰',
+                  controller: _openrouterCtrl,
+                  label: 'OpenRouter API 키 (Gemini·Groq 실패 시 · 선택)',
+                  configured: envStatus['openrouter'] == true,
+                  clearFlag: _clearOpenrouter,
+                  onClearChanged: (v) => _clearOpenrouter = v,
+                  hint: 'sk-or-v1-...',
                 ),
                 const SizedBox(height: 10),
                 _secretField(
