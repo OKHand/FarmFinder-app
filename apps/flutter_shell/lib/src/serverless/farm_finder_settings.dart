@@ -29,6 +29,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _discoverExtraKeywordsCtrl = TextEditingController();
   final _discoverNaverKeywordsCtrl = TextEditingController();
   final _traceKeywordsCtrl = TextEditingController();
+  final _traceEngineOrderCtrl = TextEditingController();
   final _webhookCtrl = TextEditingController();
   final _searxngUrlCtrl = TextEditingController();
   final _geminiCtrl = TextEditingController();
@@ -42,9 +43,12 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _jusoCtrl = TextEditingController();
 
   Map<String, dynamic>? _config;
+  Map<String, dynamic>? _logAnalysis;
   List<Map<String, dynamic>> _diagnostics = [];
+  String _traceAgentMode = 'rule';
   bool _busy = false;
   bool _diagnosing = false;
+  bool _analyzingLogs = false;
   bool _clearGemini = false;
   bool _clearGroq = false;
   bool _clearGithub = false;
@@ -73,6 +77,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     _discoverExtraKeywordsCtrl.dispose();
     _discoverNaverKeywordsCtrl.dispose();
     _traceKeywordsCtrl.dispose();
+    _traceEngineOrderCtrl.dispose();
     _webhookCtrl.dispose();
     _searxngUrlCtrl.dispose();
     _geminiCtrl.dispose();
@@ -124,6 +129,8 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _discoverExtraKeywordsCtrl.text = (cfg['discoverExtraKeywords'] as String?) ?? '공선출하회 영농조합 명인';
       _discoverNaverKeywordsCtrl.text = (cfg['discoverNaverKeywords'] as String?) ?? '작목반 농원';
       _traceKeywordsCtrl.text = (cfg['traceKeywords'] as String?) ?? '주소 연락처 전화';
+      _traceEngineOrderCtrl.text = (cfg['traceEngineOrder'] as String?) ?? '';
+      _traceAgentMode = (cfg['traceAgentMode'] as String?) == 'agent' ? 'agent' : 'rule';
       _searxngUrlCtrl.text = (cfg['searxngUrl'] as String?) ?? '';
     });
   }
@@ -144,6 +151,8 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
         'discoverExtraKeywords': _discoverExtraKeywordsCtrl.text.trim(),
         'discoverNaverKeywords': _discoverNaverKeywordsCtrl.text.trim(),
         'traceKeywords': _traceKeywordsCtrl.text.trim(),
+        'traceAgentMode': _traceAgentMode,
+        'traceEngineOrder': _traceEngineOrderCtrl.text.trim(),
         if (_clearSearxng) 'clearSearxng': true else if (_searxngUrlCtrl.text.trim().isNotEmpty) 'searxngUrl': _searxngUrlCtrl.text.trim(),
         if (_clearWebhook) 'clearWebhook': true else if (_webhookCtrl.text.trim().isNotEmpty) 'webhookUrl': _webhookCtrl.text.trim(),
         if (_clearGemini) 'clearGemini': true else if (_geminiCtrl.text.trim().isNotEmpty) 'geminiApiKey': _geminiCtrl.text.trim(),
@@ -201,7 +210,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     });
     try {
       final res = await widget.client.call('farmfinder.diagnose', params: {
-        'keys': ['gemini', 'groq', 'github', 'tavily', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'juso', 'sheets'],
+        'keys': ['gemini', 'groq', 'github', 'tavily', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'atfis', 'juso', 'sheets'],
       });
       if (!mounted) return;
       setState(() {
@@ -214,6 +223,38 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     } finally {
       if (mounted) setState(() => _diagnosing = false);
     }
+  }
+
+  Future<void> _analyzeLogs() async {
+    if (_analyzingLogs || _busy) return;
+    setState(() {
+      _analyzingLogs = true;
+      _error = '';
+    });
+    try {
+      final res = await widget.client.call('farmfinder.analyzeLogs', params: {'limit': 300});
+      if (!mounted) return;
+      setState(() => _logAnalysis = res);
+    } catch (e) {
+      await _fail(e);
+    } finally {
+      if (mounted) setState(() => _analyzingLogs = false);
+    }
+  }
+
+  void _applyLogRecommendations() {
+    final recs = Map<String, dynamic>.from(_logAnalysis?['recommendations'] as Map? ?? {});
+    final orderStr = '${recs['recommendedEngineOrderString'] ?? ''}'.trim();
+    final discKw = '${recs['recommendedDiscoverKeywords'] ?? ''}'.trim();
+    final traceKw = '${recs['recommendedTraceKeywords'] ?? ''}'.trim();
+    setState(() {
+      if (orderStr.isNotEmpty) _traceEngineOrderCtrl.text = orderStr;
+      if (discKw.isNotEmpty) _discoverKeywordsCtrl.text = discKw;
+      if (traceKw.isNotEmpty) _traceKeywordsCtrl.text = traceKw;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('추천 엔진 순서·키워드를 입력란에 반영했습니다. [설정 저장]을 눌러 적용하세요.')),
+    );
   }
 
   Future<void> _clearCache() async {
@@ -293,6 +334,90 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     );
   }
 
+  Widget _buildLogAnalysisCard() {
+    final report = _logAnalysis;
+    if (report == null) return const SizedBox.shrink();
+    final recs = Map<String, dynamic>.from(report['recommendations'] as Map? ?? {});
+    final engineStats = (report['engineStats'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final keywordStats = (report['keywordStats'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final errorStats = (report['errorStats'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final bottleneckStats = (report['bottleneckStats'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+
+    return Card(
+      key: const Key('ff-log-analysis-card'),
+      color: kHangyeolSurface,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '추적로그 분석 결과 (${report['totalTraces'] ?? 0}건 · 채점 ${report['scoredCount'] ?? 0}건 · 평균 ${report['avgScore'] ?? 0}점)',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${recs['summary'] ?? ''}',
+              style: const TextStyle(fontSize: 12, color: kHangyeolMuted),
+            ),
+            if (engineStats.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                '상위 적중 엔진: ${engineStats.take(4).map((e) => '${e['engine']}(${e['hitCount']}건/${e['avgScore']}점)').join(' · ')}',
+                style: const TextStyle(fontSize: 12, color: kHangyeolInk),
+              ),
+            ],
+            if (keywordStats.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                '효과 키워드: ${keywordStats.take(5).map((k) => '${k['keyword']}(${k['count']}회)').join(', ')}',
+                style: const TextStyle(fontSize: 12, color: kHangyeolInk),
+              ),
+            ],
+            if (errorStats.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                '채점 오류 유형: ${errorStats.take(4).map((e) => '${e['errorType']}(${e['count']}건)').join(', ')}',
+                style: const TextStyle(fontSize: 12, color: kHangyeolMuted),
+              ),
+            ],
+            if (bottleneckStats.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                '주요 병목 단계: ${bottleneckStats.take(3).map((b) => '${b['step']}(${b['count']}회)').join(', ')}',
+                style: const TextStyle(fontSize: 12, color: kHangyeolMuted),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              '추천 엔진 순서: ${recs['recommendedEngineOrderString'] ?? ''}',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolPrimary),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const Key('ff-settings-apply-recs'),
+              onPressed: _busy ? null : _applyLogRecommendations,
+              icon: const Icon(Icons.auto_fix_high, size: 16),
+              label: const Text('추천 순서·키워드 입력란에 채우기'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final envStatus = Map<String, dynamic>.from(_config?['envStatus'] as Map? ?? {});
@@ -307,7 +432,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 48),
               children: [
-                if (_busy || _diagnosing) const LinearProgressIndicator(),
+                if (_busy || _diagnosing || _analyzingLogs) const LinearProgressIndicator(),
                 if (_error.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
@@ -356,6 +481,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                     _statusBadge('네이버', envStatus['naver'] == true),
                     _statusBadge('Serper', envStatus['serper'] == true),
                     _statusBadge('GAP', envStatus['gap'] == true),
+                    _statusBadge('aT FIS', (envStatus['atfis'] as bool?) ?? true),
                     _statusBadge('도로명주소', envStatus['juso'] == true),
                     _statusBadge('시트 웹훅', envStatus['sheets'] == true),
                   ],
@@ -398,6 +524,36 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   hint: 'https://script.google.com/macros/s/.../exec',
                 ),
                 const Divider(height: 24),
+                const Text('2단계 추적 전략 · 엔진 우선순서', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    ChoiceChip(
+                      key: const Key('ff-setting-agent-rule'),
+                      label: const Text('규칙 꼬리물기 (기본 · 저비용)'),
+                      selected: _traceAgentMode == 'rule',
+                      onSelected: _busy ? null : (_) => setState(() => _traceAgentMode = 'rule'),
+                    ),
+                    ChoiceChip(
+                      key: const Key('ff-setting-agent-ai'),
+                      label: const Text('AI 주도 에이전트 루프 (최대 3턴)'),
+                      selected: _traceAgentMode == 'agent',
+                      onSelected: _busy ? null : (_) => setState(() => _traceAgentMode = 'agent'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('ff-setting-trace-engine-order'),
+                  controller: _traceEngineOrderCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '2단계 엔진 우선순서 (비우면 자동 기본 순서)',
+                    hintText: '예: naver,tavily,serper,google_rss,searxng',
+                  ),
+                ),
+                const Divider(height: 24),
                 const Text('검색 키워드 설정 (비우면 기본값 복원)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
                 TextField(
@@ -435,6 +591,19 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                     hintText: '주소 연락처 전화',
                   ),
                 ),
+                const Divider(height: 24),
+                const Text('추적로그 · 채점이력 분석 및 최적화', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('ff-settings-analyze-logs'),
+                  onPressed: _busy || _analyzingLogs ? null : _analyzeLogs,
+                  icon: const Icon(Icons.analytics_outlined),
+                  label: Text(_analyzingLogs ? '로그 분석 중…' : '추적로그·채점이력 분석 실행'),
+                ),
+                if (_logAnalysis != null) ...[
+                  const SizedBox(height: 8),
+                  _buildLogAnalysisCard(),
+                ],
                 const Divider(height: 24),
                 const Text('외부 API 인증키 (서버 ScriptProperties 보관)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),

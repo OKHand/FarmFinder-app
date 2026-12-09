@@ -303,7 +303,7 @@ void main() {
     await tester.scrollUntilVisible(searxField, 200, scrollable: find.byType(Scrollable).first);
     await tester.enterText(searxField, 'https://searx.example.org');
     await tester.scrollUntilVisible(find.byKey(const Key('ff-settings-save')), 300, scrollable: find.byType(Scrollable).first);
-    await tester.ensureVisible(find.byKey(const Key('ff-settings-save')));
+    await tester.drag(find.byType(ListView), const Offset(0, -180));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ff-settings-save')));
     await tester.pumpAndSettle();
@@ -783,5 +783,159 @@ void main() {
     expect(find.text('후보별 분할 분석'), findsOneWidget);
     expect(find.text('전화 귀속 근거 부족으로 비움'), findsOneWidget);
     expect(find.text('분할 분석 대기'), findsOneWidget);
+  });
+
+  testWidgets('Stage 2 AI agent loop chip sends agentMode=agent and Settings analyzes logs & applies recommendations', (tester) async {
+    final client = _FakeClient()..token = 'a' * 64;
+    addTearDown(client.close);
+    Map<String, dynamic>? capturedTraceParams;
+    Map<String, dynamic>? capturedConfigParams;
+
+    client.callOverride = (action, params) async {
+      if (action == 'farmfinder.config') {
+        return {
+          'googleSheetId': '1T26pUoB3u77KnELhB536r8vhsthrhAf1X14igLfGZdA',
+          'googleSheetTab': '탐색결과',
+          'sheetUrl': 'https://docs.google.com/spreadsheets/d/1T26pUoB3u77KnELhB536r8vhsthrhAf1X14igLfGZdA/edit',
+          'geminiModel': 'gemini-4-hydrogen',
+          'groqModel': 'openai/gpt-oss-20b',
+          'discoverKeywords': '작목반 대표 농가',
+          'discoverExtraKeywords': '공선출하회 영농조합 명인',
+          'discoverNaverKeywords': '작목반 농원',
+          'traceKeywords': '주소 연락처 전화',
+          'traceAgentMode': 'rule',
+          'traceEngineOrder': '',
+          'envStatus': {'gemini': true, 'atfis': true, 'sheets': true},
+        };
+      }
+      if (action == 'farmfinder.trace') {
+        capturedTraceParams = Map<String, dynamic>.from(params ?? {});
+        return {
+          'traceId': 'trc-agent-01',
+          'algoVersion': 'ff-algo-1.6',
+          'planId': 'farm_v2+agent',
+          'analysisStatus': 'done',
+          'summary': 'AI 에이전트 루프로 완료',
+          'candidates': [],
+          'verifiedAddresses': [],
+          'traceSteps': [],
+          'fromCache': false,
+          'usageSummary': {'geminiCalls': 3, 'externalCalls': 4, 'model': 'gemini-4-hydrogen'},
+        };
+      }
+      if (action == 'farmfinder.analyzeLogs') {
+        return {
+          'ok': true,
+          'totalTraces': 12,
+          'scoredCount': 6,
+          'avgScore': 4.5,
+          'engineStats': [
+            {'engine': 'tavily', 'hitCount': 7, 'highScoreCount': 5, 'avgScore': 4.8},
+            {'engine': 'naver', 'hitCount': 4, 'highScoreCount': 2, 'avgScore': 4.0},
+          ],
+          'keywordStats': [
+            {'keyword': '스마트스토어', 'count': 5, 'highScoreCount': 4, 'avgScore': 4.7},
+          ],
+          'errorStats': [
+            {'errorType': '전화오탐', 'count': 1},
+          ],
+          'bottleneckStats': [
+            {'step': 'read_webpage', 'count': 4},
+          ],
+          'recommendations': {
+            'sampleSufficient': true,
+            'recommendedEngineOrder': ['tavily', 'naver', 'serper', 'google_rss', 'searxng'],
+            'recommendedEngineOrderString': 'tavily,naver,serper,google_rss,searxng',
+            'recommendedDiscoverKeywords': '공선출하회 작목반 대표 농가',
+            'recommendedTraceKeywords': '스마트스토어 주소 연락처 전화',
+            'summary': '추적로그 12건 · 채점 6건(평균 4.5점) · 상위 적중 엔진: tavily(7건)',
+          },
+        };
+      }
+      if (action == 'farmfinder.configure') {
+        capturedConfigParams = Map<String, dynamic>.from(params ?? {});
+        return {
+          'googleSheetId': '1T26pUoB3u77KnELhB536r8vhsthrhAf1X14igLfGZdA',
+          'googleSheetTab': '탐색결과',
+          'geminiModel': 'gemini-4-hydrogen',
+          'groqModel': 'openai/gpt-oss-20b',
+          'discoverKeywords': params?['discoverKeywords'] ?? '',
+          'discoverExtraKeywords': params?['discoverExtraKeywords'] ?? '',
+          'discoverNaverKeywords': params?['discoverNaverKeywords'] ?? '',
+          'traceKeywords': params?['traceKeywords'] ?? '',
+          'traceAgentMode': params?['traceAgentMode'] ?? 'rule',
+          'traceEngineOrder': params?['traceEngineOrder'] ?? '',
+          'envStatus': {'gemini': true, 'atfis': true, 'sheets': true},
+        };
+      }
+      return {};
+    };
+
+    // 1) FarmFinderPage Stage 2 AI agent loop chip
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          onAuthError: (_) async {},
+          canWrite: true,
+          canManage: true,
+          queueCooldown: Duration.zero,
+          queueSkipCooldown: Duration.zero,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('ff-trace-farm')), '청록농장');
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-agent-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ff-trace-agent-toggle')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+
+    expect(capturedTraceParams?['agentMode'], 'agent');
+
+    // 2) FarmFinderSettingsPage log analysis + apply recommendations + agent mode save
+    await tester.pumpWidget(MaterialApp(
+      home: FarmFinderSettingsPage(
+        client: client,
+        onAuthError: (_) async {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('aT FIS 연결됨'), findsOneWidget);
+
+    final settingsScroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('ff-setting-agent-ai')), 250, scrollable: settingsScroll);
+    await tester.tap(find.byKey(const Key('ff-setting-agent-ai')));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.byKey(const Key('ff-settings-analyze-logs')), 250, scrollable: settingsScroll);
+    await tester.tap(find.byKey(const Key('ff-settings-analyze-logs')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ff-log-analysis-card')), findsOneWidget);
+    expect(find.textContaining('평균 4.5점'), findsWidgets);
+    expect(find.textContaining('tavily,naver,serper,google_rss,searxng'), findsWidgets);
+
+    await tester.scrollUntilVisible(find.byKey(const Key('ff-settings-apply-recs')), 200, scrollable: settingsScroll);
+    await tester.tap(find.byKey(const Key('ff-settings-apply-recs')));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.byKey(const Key('ff-settings-save')), 300, scrollable: settingsScroll);
+    await tester.drag(find.byType(ListView), const Offset(0, -180));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ff-settings-save')));
+    await tester.pumpAndSettle();
+
+    expect(capturedConfigParams?['traceAgentMode'], 'agent');
+    expect(capturedConfigParams?['traceEngineOrder'], 'tavily,naver,serper,google_rss,searxng');
+    expect(capturedConfigParams?['traceKeywords'], '스마트스토어 주소 연락처 전화');
   });
 }

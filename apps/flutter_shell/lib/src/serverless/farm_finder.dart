@@ -118,6 +118,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   final _traceUrlCtrl = TextEditingController();
   int _traceSearchCount = 4;
   bool _traceForceRefresh = false;
+  bool _traceAgentLoop = false;
+  bool _traceAgentManualOverride = false;
   Map<String, dynamic>? _traceResult;
   final List<_TraceCandidateDraft> _traceDrafts = [];
 
@@ -237,7 +239,14 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   Future<void> _loadConfig() async {
     try {
       final cfg = await widget.client.call('farmfinder.config');
-      if (mounted) setState(() => _config = cfg);
+      if (mounted) {
+        setState(() {
+          _config = cfg;
+          if (!_traceAgentManualOverride) {
+            _traceAgentLoop = (cfg['traceAgentMode'] as String?) == 'agent';
+          }
+        });
+      }
     } catch (e) {
       await _fail(e);
     }
@@ -466,6 +475,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         'sourceUrl': _traceUrlCtrl.text.trim(),
         'searchCount': _traceSearchCount,
         'mode': _traceSearchCount >= 6 ? 'deep' : 'eco',
+        'agentMode': _traceAgentLoop ? 'agent' : 'rule',
         'forceRefresh': _traceForceRefresh,
       },
     );
@@ -1892,6 +1902,15 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                       label: const Text('새로 추적'),
                       selected: _traceForceRefresh,
                       onSelected: (v) => setState(() => _traceForceRefresh = v),
+                    ),
+                    FilterChip(
+                      key: const Key('ff-trace-agent-toggle'),
+                      label: const Text('AI 에이전트 루프'),
+                      selected: _traceAgentLoop,
+                      onSelected: (v) => setState(() {
+                        _traceAgentManualOverride = true;
+                        _traceAgentLoop = v;
+                      }),
                     ),
                   ],
                 ),
