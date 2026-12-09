@@ -684,4 +684,104 @@ void main() {
     expect(find.text('AI 재분석 완료(웹 검색 0회)'), findsOneWidget);
     expect(find.text('재시도 AI 분석으로 푸른들농원을 최종 정리했습니다.'), findsOneWidget);
   });
+
+  testWidgets('Stage 2 renders confidenceReasons chips and splitProgress resume banner', (tester) async {
+    final client = _FakeClient()..token = 'a' * 64;
+    addTearDown(client.close);
+    client.callOverride = (action, params) async {
+      if (action == 'farmfinder.trace') {
+        return {
+          'traceId': 'trc-split-01',
+          'algoVersion': 'ff-algo-1.5',
+          'planId': 'farm_v2',
+          'analysisStatus': 'pending_retry',
+          'retryJobId': 'job-split-ui-01',
+          'quotaType': 'rate_limit',
+          'retryAfterSec': 25,
+          'splitProgress': {'completed': 1, 'total': 2},
+          'snapshotSaved': true,
+          'summary': '청산농원 후보별 분할 분석 진행 중(1/2건 완료)입니다.',
+          'candidates': [
+            {
+              'cropGroupName': '',
+              'farmName': '청산농원 본원',
+              'representative': '김청산',
+              'cropItem': '사과',
+              'roadAddress': '경상북도 의성군 안계면 용기길 101',
+              'jibunAddress': '경상북도 의성군 안계면 용기리 101',
+              'postalCode': '37310',
+              'phone': '054-861-1111',
+              'verificationStatus': '추정',
+              'confidenceScore': 78,
+              'confidenceReasons': [
+                '행안부 도로명 검증',
+                '동일 블록 전화 일치',
+                '후보별 분할 분석',
+              ],
+              'reasoningSummary': '분할 분석 1번 후보 일치',
+              'sourceUrls': ['https://farm-a.example.kr/chungsan-1'],
+            },
+            {
+              'cropGroupName': '',
+              'farmName': '청산농원 제2과원',
+              'representative': '김청산',
+              'cropItem': '사과',
+              'roadAddress': '경상북도 의성군 봉양면 도원길 202',
+              'jibunAddress': '',
+              'postalCode': '37356',
+              'phone': '',
+              'verificationStatus': '추정',
+              'confidenceScore': 75,
+              'confidenceReasons': [
+                '행안부 도로명 검증',
+                '전화 귀속 근거 부족으로 비움',
+                '분할 분석 대기',
+              ],
+              'reasoningSummary': '후보별 분할 분석 대기',
+              'sourceUrls': [],
+            },
+          ],
+          'verifiedAddresses': [],
+          'traceSteps': [],
+          'fromCache': false,
+          'usageSummary': {'geminiCalls': 2, 'externalCalls': 4, 'model': 'gemini-4-hydrogen'},
+        };
+      }
+      return {};
+    };
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          onAuthError: (_) async {},
+          canWrite: true,
+          canManage: true,
+          queueCooldown: Duration.zero,
+          queueSkipCooldown: Duration.zero,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('ff-trace-farm')), '청산농원');
+    await tester.enterText(find.byKey(const Key('ff-trace-region')), '경북 의성');
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ff-trace-pending-analysis-banner')), findsOneWidget);
+    expect(find.text('분할 분석 1/2건 완료'), findsOneWidget);
+    expect(find.textContaining('남은 1건만 웹 검색 없이 이어서 분석'), findsOneWidget);
+    expect(find.byKey(const Key('ff-cand-reasons-0')), findsOneWidget);
+    expect(find.byKey(const Key('ff-cand-reasons-1')), findsOneWidget);
+    expect(find.text('행안부 도로명 검증'), findsNWidgets(2));
+    expect(find.text('동일 블록 전화 일치'), findsOneWidget);
+    expect(find.text('후보별 분할 분석'), findsOneWidget);
+    expect(find.text('전화 귀속 근거 부족으로 비움'), findsOneWidget);
+    expect(find.text('분할 분석 대기'), findsOneWidget);
+  });
 }

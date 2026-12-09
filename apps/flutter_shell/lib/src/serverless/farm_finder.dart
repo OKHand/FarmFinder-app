@@ -45,6 +45,11 @@ class _TraceCandidateDraft {
         memoCtrl = TextEditingController(),
         status = (raw['verificationStatus'] as String?) ?? '미확인',
         confidenceScore = (raw['confidenceScore'] as num?)?.toInt() ?? 0,
+        confidenceReasons = List<String>.from(
+          (raw['confidenceReasons'] as List? ?? [])
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty),
+        ),
         reasoningSummary = (raw['reasoningSummary'] as String?) ?? '',
         sourceUrls = List<String>.from((raw['sourceUrls'] as List? ?? []).map((e) => e.toString()));
 
@@ -59,6 +64,7 @@ class _TraceCandidateDraft {
   final TextEditingController memoCtrl;
   String status;
   int confidenceScore;
+  final List<String> confidenceReasons;
   String reasoningSummary;
   final List<String> sourceUrls;
   bool saving = false;
@@ -888,6 +894,15 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         ? (res['retryAfterSec'] as num).toInt()
         : 0;
     final expired = res['snapshotExpired'] == true;
+    final splitRaw = res['splitProgress'];
+    final splitCompleted = splitRaw is Map && splitRaw['completed'] is num
+        ? (splitRaw['completed'] as num).toInt()
+        : 0;
+    final splitTotal = splitRaw is Map && splitRaw['total'] is num
+        ? (splitRaw['total'] as num).toInt()
+        : 0;
+    final hasSplit = splitTotal > 1;
+    final splitRemain = (splitTotal - splitCompleted).clamp(0, splitTotal);
     final retrying = item != null && _queue.isRetryingAnalysis(item.id);
     final canRetry = widget.canWrite &&
         item != null &&
@@ -898,6 +913,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     String detail;
     if (expired) {
       detail = '저장된 수집 자료가 만료(6시간 경과)되었습니다. 새로 검색해 주세요.';
+    } else if (hasSplit && splitRemain > 0) {
+      final quotaHint = quotaType == 'daily_quota'
+          ? '일일 한도가 초기화되면'
+          : (retryAfterSec > 0 ? '약 $retryAfterSec초 뒤' : '잠시 뒤');
+      detail =
+          '후보별 분할 분석 $splitCompleted/$splitTotal건 완료 · 이미 완료된 후보는 보존되며 $quotaHint [분석만 다시 시도]로 남은 $splitRemain건만 웹 검색 없이 이어서 분석합니다.';
     } else if (quotaType == 'daily_quota') {
       detail =
           '분석 모델의 일일 할당량이 소진되어 수집한 자료만 먼저 표시했습니다. 한도가 초기화되면 웹 검색을 다시 하지 않고 [분석만 다시 시도]로 이어갈 수 있습니다.';
@@ -926,6 +947,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                   bg: const Color(0xffffe082),
                   fg: const Color(0xff5d3a00),
                 ),
+                if (hasSplit)
+                  _badge(
+                    '분할 분석 $splitCompleted/$splitTotal건 완료',
+                    bg: Colors.white,
+                    fg: const Color(0xff0d47a1),
+                  ),
                 if (quotaType == 'daily_quota')
                   _badge(
                     '일일 한도 소진',
@@ -1985,6 +2012,27 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                           ),
                         ],
                       ),
+                      if (d.confidenceReasons.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          key: Key('ff-cand-reasons-$i'),
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: d.confidenceReasons.map((reason) {
+                            final isCaution = reason.contains('부족') ||
+                                reason.contains('생략') ||
+                                reason.contains('대기') ||
+                                reason.contains('제외') ||
+                                reason.contains('미확인') ||
+                                reason.contains('초과');
+                            return _badge(
+                              reason,
+                              bg: isCaution ? const Color(0xfffff3e0) : kHangyeolTint,
+                              fg: isCaution ? const Color(0xff8a5a00) : kHangyeolPrimary,
+                            );
+                          }).toList(),
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       Row(
                         children: [
