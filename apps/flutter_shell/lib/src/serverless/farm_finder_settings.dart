@@ -33,6 +33,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _searxngUrlCtrl = TextEditingController();
   final _geminiCtrl = TextEditingController();
   final _groqCtrl = TextEditingController();
+  final _githubCtrl = TextEditingController();
   final _naverIdCtrl = TextEditingController();
   final _naverSecretCtrl = TextEditingController();
   final _serperCtrl = TextEditingController();
@@ -46,6 +47,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   bool _diagnosing = false;
   bool _clearGemini = false;
   bool _clearGroq = false;
+  bool _clearGithub = false;
   bool _clearNaver = false;
   bool _clearSerper = false;
   bool _clearTavily = false;
@@ -75,6 +77,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     _searxngUrlCtrl.dispose();
     _geminiCtrl.dispose();
     _groqCtrl.dispose();
+    _githubCtrl.dispose();
     _naverIdCtrl.dispose();
     _naverSecretCtrl.dispose();
     _serperCtrl.dispose();
@@ -145,6 +148,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
         if (_clearWebhook) 'clearWebhook': true else if (_webhookCtrl.text.trim().isNotEmpty) 'webhookUrl': _webhookCtrl.text.trim(),
         if (_clearGemini) 'clearGemini': true else if (_geminiCtrl.text.trim().isNotEmpty) 'geminiApiKey': _geminiCtrl.text.trim(),
         if (_clearGroq) 'clearGroq': true else if (_groqCtrl.text.trim().isNotEmpty) 'groqApiKey': _groqCtrl.text.trim(),
+        if (_clearGithub) 'clearGithub': true else if (_githubCtrl.text.trim().isNotEmpty) 'githubToken': _githubCtrl.text.trim(),
         if (_clearNaver)
           'clearNaver': true
         else ...{
@@ -161,6 +165,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _webhookCtrl.clear();
       _geminiCtrl.clear();
       _groqCtrl.clear();
+      _githubCtrl.clear();
       _naverIdCtrl.clear();
       _naverSecretCtrl.clear();
       _serperCtrl.clear();
@@ -169,6 +174,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _jusoCtrl.clear();
       _clearGemini = false;
       _clearGroq = false;
+      _clearGithub = false;
       _clearNaver = false;
       _clearSerper = false;
       _clearTavily = false;
@@ -195,7 +201,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     });
     try {
       final res = await widget.client.call('farmfinder.diagnose', params: {
-        'keys': ['gemini', 'groq', 'tavily', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'juso', 'sheets'],
+        'keys': ['gemini', 'groq', 'github', 'tavily', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'juso', 'sheets'],
       });
       if (!mounted) return;
       setState(() {
@@ -343,6 +349,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   children: [
                     _statusBadge('Gemini', envStatus['gemini'] == true),
                     _statusBadge('Groq 보조', envStatus['groq'] == true),
+                    _statusBadge('GitHub Models', envStatus['github'] == true),
                     _statusBadge('Tavily', envStatus['tavily'] == true),
                     _statusBadge('DuckDuckGo', (envStatus['duckduckgo'] as bool?) ?? true),
                     _statusBadge('SearXNG', envStatus['searxng'] == true),
@@ -446,6 +453,15 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   clearFlag: _clearGroq,
                   onClearChanged: (v) => _clearGroq = v,
                   hint: 'gsk_...',
+                ),
+                const SizedBox(height: 10),
+                _secretField(
+                  controller: _githubCtrl,
+                  label: 'GitHub Models 토큰 (Gemini·Groq 실패 시)',
+                  configured: envStatus['github'] == true,
+                  clearFlag: _clearGithub,
+                  onClearChanged: (v) => _clearGithub = v,
+                  hint: 'Models 읽기 권한이 있는 토큰',
                 ),
                 const SizedBox(height: 10),
                 _secretField(

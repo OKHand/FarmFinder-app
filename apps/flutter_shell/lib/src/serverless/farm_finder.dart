@@ -900,10 +900,10 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       detail = '저장된 수집 자료가 만료(6시간 경과)되었습니다. 새로 검색해 주세요.';
     } else if (quotaType == 'daily_quota') {
       detail =
-          'Gemini와 Groq의 일일 무료 할당량이 모두 소진되어 수집한 자료만 먼저 표시했습니다. 한도가 초기화되면 웹 검색을 다시 하지 않고 [분석만 다시 시도]로 이어갈 수 있습니다.';
+          '분석 모델의 일일 할당량이 소진되어 수집한 자료만 먼저 표시했습니다. 한도가 초기화되면 웹 검색을 다시 하지 않고 [분석만 다시 시도]로 이어갈 수 있습니다.';
     } else if (retryAfterSec > 0) {
       detail =
-          'Gemini와 Groq가 일시적인 요청 제한(429)에 걸려 수집 자료를 먼저 표시했습니다. 약 $retryAfterSec초 뒤 웹 검색 없이 [분석만 다시 시도]를 눌러 마무리하세요.';
+          '분석 모델이 일시적인 요청 제한(429)에 걸려 수집 자료를 먼저 표시했습니다. 약 $retryAfterSec초 뒤 웹 검색 없이 [분석만 다시 시도]를 눌러 마무리하세요.';
     } else {
       detail =
           '수집된 검색·검증 자료는 보존되어 있습니다. 웹 검색을 다시 실행하지 않고 [분석만 다시 시도]로 최종 분석을 이어갈 수 있습니다.';
