@@ -744,7 +744,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         });
         final prefix = candidateIndex != null ? '후보 #$candidateIndex ' : '';
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${prefix}채점(${draft.score}점)을 시트(채점이력·추적로그)에 기록했습니다.')),
+          SnackBar(content: Text('$prefix채점(${draft.score}점)을 시트(채점이력·추적로그)에 기록했습니다.')),
         );
       } else {
         setState(() => _error = (res['error'] as String?) ?? '채점 저장에 실패했습니다.');
