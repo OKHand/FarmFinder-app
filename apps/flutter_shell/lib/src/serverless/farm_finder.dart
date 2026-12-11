@@ -51,7 +51,12 @@ class _TraceCandidateDraft {
               .where((e) => e.isNotEmpty),
         ),
         reasoningSummary = (raw['reasoningSummary'] as String?) ?? '',
-        sourceUrls = List<String>.from((raw['sourceUrls'] as List? ?? []).map((e) => e.toString()));
+        sourceUrls = List<String>.from((raw['sourceUrls'] as List? ?? []).map((e) => e.toString())),
+        sourceLabels = List<String>.from(
+          (raw['sourceLabels'] as List? ?? [])
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty),
+        );
 
   final String cropGroupName;
   final String farmName;
@@ -67,6 +72,7 @@ class _TraceCandidateDraft {
   final List<String> confidenceReasons;
   String reasoningSummary;
   final List<String> sourceUrls;
+  final List<String> sourceLabels;
   bool saving = false;
   bool verifying = false;
   bool saved = false;
@@ -685,11 +691,22 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     }
   }
 
+  String _shortHostLabel(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    final host = (uri?.host ?? '').replaceFirst(RegExp(r'^www\.'), '');
+    return host.isNotEmpty ? host : '출처 링크';
+  }
+
   Future<void> _submitFeedback({
     required String traceId,
     required String stageLabel,
     required String algoVersion,
     required _FeedbackDraft draft,
+    int? candidateIndex,
+    String? candidateAddress,
+    String? candidatePhone,
+    String? candidateSources,
+    int? candidateScore,
   }) async {
     if (!widget.canWrite || draft.submitting || draft.score < 1 || draft.score > 5) return;
     setState(() {
@@ -697,7 +714,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       _error = '';
     });
     try {
-      final res = await widget.client.call('farmfinder.feedback', params: {
+      final params = <String, dynamic>{
         'traceId': traceId,
         'stage': stageLabel,
         'algoVersion': algoVersion,
@@ -705,15 +722,29 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         'errorType': draft.errorType,
         'effectiveKeywords': draft.keywordsCtrl.text.trim(),
         'answerMemo': draft.memoCtrl.text.trim(),
-      });
+      };
+      if (candidateIndex != null) params['candidateIndex'] = candidateIndex;
+      if (candidateAddress != null && candidateAddress.trim().isNotEmpty) {
+        params['candidateAddress'] = candidateAddress.trim();
+      }
+      if (candidatePhone != null && candidatePhone.trim().isNotEmpty) {
+        params['candidatePhone'] = candidatePhone.trim();
+      }
+      if (candidateSources != null && candidateSources.trim().isNotEmpty) {
+        params['candidateSources'] = candidateSources.trim();
+      }
+      if (candidateScore != null) params['candidateScore'] = candidateScore;
+
+      final res = await widget.client.call('farmfinder.feedback', params: params);
       if (!mounted) return;
       if (res['ok'] == true) {
         setState(() {
           draft.submittedScore = draft.score;
           draft.expanded = false;
         });
+        final prefix = candidateIndex != null ? '후보 #$candidateIndex ' : '';
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('채점(${draft.score}점)을 시트(채점이력·추적로그)에 기록했습니다.')),
+          SnackBar(content: Text('${prefix}채점(${draft.score}점)을 시트(채점이력·추적로그)에 기록했습니다.')),
         );
       } else {
         setState(() => _error = (res['error'] as String?) ?? '채점 저장에 실패했습니다.');
@@ -723,6 +754,127 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     } finally {
       if (mounted) setState(() => draft.submitting = false);
     }
+  }
+
+  Widget _buildCandidateFeedbackSection({
+    required Map<String, dynamic> res,
+    required int index,
+    required _TraceCandidateDraft cand,
+  }) {
+    if (!widget.canWrite) return const SizedBox.shrink();
+    final traceId = (res['traceId'] as String?)?.trim() ?? '';
+    if (traceId.isEmpty) return const SizedBox.shrink();
+    final algoVersion = (res['algoVersion'] as String?)?.trim() ?? '';
+    final fb = _feedbackFor('$traceId#cand-$index');
+    final addr = cand.roadCtrl.text.trim().isNotEmpty
+        ? cand.roadCtrl.text.trim()
+        : cand.jibunCtrl.text.trim();
+    final srcParts = <String>[
+      ...cand.sourceLabels,
+      ...cand.sourceUrls.map(_shortHostLabel),
+    ];
+    final seenSrc = <String>{};
+    final uniqueSrc = srcParts.where((s) => s.isNotEmpty && seenSrc.add(s)).join(', ');
+
+    return Container(
+      key: Key('ff-cand-fb-$index'),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: kHangyeolSurface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: kHangyeolBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.rate_review_outlined, size: 14, color: kHangyeolPrimary),
+              const SizedBox(width: 4),
+              const Text(
+                '이 주소 채점',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kHangyeolInk),
+              ),
+              const SizedBox(width: 6),
+              for (var s = 1; s <= 5; s++)
+                InkWell(
+                  key: Key('ff-cand-fb-$index-star-$s'),
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: fb.submitting
+                      ? null
+                      : () => setState(() {
+                            fb.score = s;
+                            fb.expanded = true;
+                            if (s >= 4 && fb.errorType.isEmpty) {
+                              fb.errorType = '정확';
+                            } else if (s <= 3 && fb.errorType == '정확') {
+                              fb.errorType = '주소오탐';
+                            }
+                          }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                    child: Icon(
+                      s <= fb.score ? Icons.star : Icons.star_border,
+                      size: 18,
+                      color: s <= fb.score ? const Color(0xffe09f1f) : kHangyeolSubtle,
+                    ),
+                  ),
+                ),
+              const Spacer(),
+              if (fb.submittedScore != null)
+                _badge('${fb.submittedScore}점 저장됨', bg: kHangyeolTint, fg: kHangyeolPrimary),
+            ],
+          ),
+          if (fb.expanded) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (final t in _feedbackErrorTypes)
+                  ChoiceChip(
+                    label: Text(t, style: const TextStyle(fontSize: 11)),
+                    selected: fb.errorType == t,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: fb.submitting ? null : (_) => setState(() => fb.errorType = t),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: fb.memoCtrl,
+              decoration: const InputDecoration(
+                isDense: true,
+                labelText: '메모 (선택, 예: 실제 재배지 맞음 / 동명이인)',
+              ),
+            ),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.tonalIcon(
+                key: Key('ff-cand-fb-$index-save'),
+                onPressed: fb.submitting || fb.score < 1
+                    ? null
+                    : () => _submitFeedback(
+                          traceId: traceId,
+                          stageLabel: '2단계',
+                          algoVersion: algoVersion,
+                          draft: fb,
+                          candidateIndex: index + 1,
+                          candidateAddress: addr,
+                          candidatePhone: cand.phoneCtrl.text.trim(),
+                          candidateSources: uniqueSrc,
+                          candidateScore: cand.confidenceScore,
+                        ),
+                icon: Icon(fb.submitting ? Icons.hourglass_top : Icons.check, size: 15),
+                label: Text(fb.submitting ? '저장 중…' : '이 주소 채점 저장'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _buildFeedbackCard({
@@ -2247,6 +2399,34 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                         const SizedBox(height: 6),
                         Text('근거: ${d.reasoningSummary}', style: const TextStyle(fontSize: 12, color: kHangyeolMuted)),
                       ],
+                      const SizedBox(height: 6),
+                      Wrap(
+                        key: Key('ff-cand-sources-$i'),
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Text(
+                            '출처:',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolMuted),
+                          ),
+                          for (final lbl in d.sourceLabels)
+                            _badge(lbl, bg: kHangyeolSurface, fg: kHangyeolInk),
+                          for (final u in d.sourceUrls.take(3))
+                            ActionChip(
+                              avatar: const Icon(Icons.open_in_new, size: 13, color: kHangyeolPrimary),
+                              label: Text(
+                                _shortHostLabel(u),
+                                style: const TextStyle(fontSize: 11, color: kHangyeolPrimary),
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              onPressed: () => _openExternalUrl(u),
+                            ),
+                          if (d.sourceLabels.isEmpty && d.sourceUrls.isEmpty)
+                            const Text('출처 미확인', style: TextStyle(fontSize: 12, color: kHangyeolSubtle)),
+                        ],
+                      ),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 6,
@@ -2285,14 +2465,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                             icon: Icon(d.saved ? Icons.check : Icons.table_chart_outlined, size: 16),
                             label: Text(d.saved ? '저장됨' : '시트 저장'),
                           ),
-                          for (final u in d.sourceUrls.take(2))
-                            TextButton.icon(
-                              onPressed: () => _openExternalUrl(u),
-                              icon: const Icon(Icons.open_in_new, size: 15),
-                              label: const Text('출처'),
-                            ),
                         ],
                       ),
+                      _buildCandidateFeedbackSection(res: res, index: i, cand: d),
                     ],
                   ),
                 ),

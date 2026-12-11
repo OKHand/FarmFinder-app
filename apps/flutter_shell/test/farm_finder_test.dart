@@ -1082,4 +1082,102 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('스마트스토어, 쿠팡'), findsOneWidget);
   });
+
+  testWidgets('Stage 2 candidate cards show per-address sources and submit per-candidate quality feedback', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1600);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    Map<String, dynamic>? capturedFeedback;
+    final client = _FakeClient()
+      ..token = 'a' * 64
+      ..callOverride = (action, params) async {
+        if (action == 'farmfinder.config') {
+          return {'configured': true, 'geminiModel': 'gemini-2.5-flash'};
+        }
+        if (action == 'farmfinder.trace') {
+          return {
+            'traceId': 'FF2-cand-fb-1',
+            'algoVersion': 'ff-algo-1.8',
+            'summary': '후보 2건',
+            'candidates': [
+              {
+                'cropGroupName': '',
+                'farmName': '백운농원',
+                'representative': '홍길동',
+                'cropItem': '사과',
+                'roadAddress': '경상북도 의성군 봉양면 도원리길 12',
+                'jibunAddress': '경상북도 의성군 봉양면 도원리 123',
+                'postalCode': '37336',
+                'phone': '054-833-1111',
+                'verificationStatus': '추정',
+                'confidenceScore': 78,
+                'reasoningSummary': '블로그 확인',
+                'sourceLabels': ['네이버 검색', '웹페이지 본문'],
+                'sourceUrls': ['https://blog.naver.com/baekun/10'],
+              },
+              {
+                'cropGroupName': '',
+                'farmName': '백운농원',
+                'representative': '홍길동',
+                'cropItem': '사과',
+                'roadAddress': '경기도 평택시 진위면 엘지로 10',
+                'jibunAddress': '',
+                'postalCode': '',
+                'phone': '',
+                'verificationStatus': '추정',
+                'confidenceScore': 15,
+                'reasoningSummary': '시군 불일치',
+                'sourceLabels': [],
+                'sourceUrls': [],
+              },
+            ],
+          };
+        }
+        if (action == 'farmfinder.feedback') {
+          capturedFeedback = Map<String, dynamic>.from(params ?? const {});
+          return {'ok': true};
+        }
+        return {};
+      };
+    addTearDown(client.close);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          canWrite: true,
+          canManage: true,
+          onAuthError: (_) async {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('ff-trace-farm')), '백운농원');
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('네이버 검색'), findsOneWidget);
+    expect(find.text('blog.naver.com'), findsOneWidget);
+    expect(find.text('출처 미확인'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('ff-cand-fb-0-star-5')));
+    await tester.tap(find.byKey(const Key('ff-cand-fb-0-star-5')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('ff-cand-fb-0-save')));
+    await tester.tap(find.byKey(const Key('ff-cand-fb-0-save')));
+    await tester.pumpAndSettle();
+
+    expect(capturedFeedback?['traceId'], 'FF2-cand-fb-1');
+    expect(capturedFeedback?['candidateIndex'], 1);
+    expect(capturedFeedback?['candidateAddress'], '경상북도 의성군 봉양면 도원리길 12');
+    expect(capturedFeedback?['candidateScore'], 78);
+    expect(capturedFeedback?['score'], 5);
+    expect('${capturedFeedback?['candidateSources']}', contains('blog.naver.com'));
+  });
 }
