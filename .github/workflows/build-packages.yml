@@ -129,6 +129,41 @@ jobs:
         working-directory: apps/flutter_shell
         run: |
           set -euo pipefail
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/maven-mirror.gradle" <<'EOF'
+          def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2'
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url = uri(mirrorUrl) }
+              }
+          }
+          allprojects {
+              buildscript {
+                  repositories {
+                      all { repo ->
+                          if (repo instanceof MavenArtifactRepository) {
+                              def u = repo.url.toString()
+                              if (u.startsWith('https://repo.maven.apache.org/maven2') || u.startsWith('https://repo1.maven.org/maven2')) {
+                                  repo.url = uri(mirrorUrl)
+                              }
+                          }
+                      }
+                  }
+                  repositories.addFirst(repositories.maven { url = uri(mirrorUrl) })
+              }
+              repositories {
+                  all { repo ->
+                      if (repo instanceof MavenArtifactRepository) {
+                          def u = repo.url.toString()
+                          if (u.startsWith('https://repo.maven.apache.org/maven2') || u.startsWith('https://repo1.maven.org/maven2')) {
+                              repo.url = uri(mirrorUrl)
+                          }
+                      }
+                  }
+              }
+              repositories.addFirst(repositories.maven { url = uri(mirrorUrl) })
+          }
+          EOF
           flutter build apk --release --no-pub --build-name="$APP_VERSION" --build-number="$APP_BUILD_NUMBER" --dart-define-from-file=../../config/online.json
           apk_file="build/app/outputs/flutter-apk/app-release.apk"
           sdk_root="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
