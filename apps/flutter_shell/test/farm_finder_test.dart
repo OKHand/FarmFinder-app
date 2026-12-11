@@ -1017,4 +1017,65 @@ void main() {
     discGate.complete({'overviewSummary': '완료', 'leaders': []});
     await tester.pumpAndSettle();
   });
+
+  testWidgets('exclude keyword fields send excludeKeywords and restore when tapping queue items', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1400);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final seenParams = <String, Map<String, dynamic>>{};
+    final client = _FakeClient()
+      ..token = 'a' * 64
+      ..callOverride = (action, params) async {
+        if (action == 'farmfinder.config') {
+          return {'configured': true, 'geminiModel': 'gemini-2.5-flash'};
+        }
+        if (action == 'farmfinder.discover') {
+          seenParams['discover'] = Map<String, dynamic>.from(params ?? const {});
+          return {'overviewSummary': '완료', 'leaders': []};
+        }
+        if (action == 'farmfinder.trace') {
+          seenParams['trace'] = Map<String, dynamic>.from(params ?? const {});
+          return {'summary': '완료', 'candidates': []};
+        }
+        return {};
+      };
+    addTearDown(client.close);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          canWrite: true,
+          canManage: true,
+          onAuthError: (_) async {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('ff-region')), '경북 의성');
+    await tester.enterText(find.byKey(const Key('ff-crop')), '사과');
+    await tester.enterText(find.byKey(const Key('ff-disc-exclude')), '스마트스토어, 쿠팡');
+    await tester.tap(find.byKey(const Key('ff-discover-btn')));
+    await tester.pumpAndSettle();
+
+    expect(seenParams['discover']?['excludeKeywords'], '스마트스토어, 쿠팡');
+
+    await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('ff-trace-farm')), '백운농원');
+    await tester.enterText(find.byKey(const Key('ff-trace-exclude')), '카페, 도매');
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+
+    expect(seenParams['trace']?['excludeKeywords'], '카페, 도매');
+
+    await tester.enterText(find.byKey(const Key('ff-trace-exclude')), '');
+    await tester.ensureVisible(find.byKey(const Key('ff-queue-item-0')));
+    await tester.tap(find.byKey(const Key('ff-queue-item-0')));
+    await tester.pumpAndSettle();
+    expect(find.text('스마트스토어, 쿠팡'), findsOneWidget);
+  });
 }

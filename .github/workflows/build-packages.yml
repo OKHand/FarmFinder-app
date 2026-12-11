@@ -151,7 +151,7 @@ jobs:
         with:
           name: farmfinder-android-${{ env.APP_BUILD_NUMBER }}
           path: ${{ runner.temp }}/farmfinder-android.apk
-          retention-days: 14
+          retention-days: 3
           compression-level: 0
           if-no-files-found: error
 
@@ -211,7 +211,7 @@ jobs:
           path: |
             ${{ runner.temp }}/package/farmfinder-windows.zip
             ${{ runner.temp }}/package/package-result.json
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
 
   publish-release:

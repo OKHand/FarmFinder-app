@@ -100,6 +100,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   final _regionCtrl = TextEditingController();
   final _cropCtrl = TextEditingController();
   final _hintCtrl = TextEditingController();
+  final _discExcludeCtrl = TextEditingController();
   int _discSearchCount = 4;
   bool _discForceRefresh = false;
   Map<String, dynamic>? _discResult;
@@ -116,6 +117,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   final _traceCropCtrl = TextEditingController();
   final _traceCluesCtrl = TextEditingController();
   final _traceUrlCtrl = TextEditingController();
+  final _traceExcludeCtrl = TextEditingController();
   int _traceSearchCount = 4;
   bool _traceForceRefresh = false;
   bool _traceAgentLoop = false;
@@ -124,6 +126,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   final List<_TraceCandidateDraft> _traceDrafts = [];
 
   int _stage = 0; // 0: Stage 1 Discovery, 1: Stage 2 Trace
+  final _scrollCtrl = ScrollController();
+  final _discInputKey = GlobalKey();
+  final _traceInputKey = GlobalKey();
   Map<String, dynamic>? _config;
   String _error = '';
 
@@ -188,6 +193,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     _regionCtrl.dispose();
     _cropCtrl.dispose();
     _hintCtrl.dispose();
+    _discExcludeCtrl.dispose();
     _traceGroupCtrl.dispose();
     _traceFarmCtrl.dispose();
     _traceRepCtrl.dispose();
@@ -195,6 +201,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     _traceCropCtrl.dispose();
     _traceCluesCtrl.dispose();
     _traceUrlCtrl.dispose();
+    _traceExcludeCtrl.dispose();
+    _scrollCtrl.dispose();
     for (final c in _leaderMemoCtrls.values) {
       c.dispose();
     }
@@ -285,6 +293,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       _regionCtrl.text = '${p['region'] ?? ''}'.trim();
       _cropCtrl.text = '${p['cropItem'] ?? ''}'.trim();
       _hintCtrl.text = '${p['focusHint'] ?? ''}'.trim();
+      _discExcludeCtrl.text = '${p['excludeKeywords'] ?? ''}'.trim();
       final sc = (p['searchCount'] as num?)?.toInt();
       if (sc != null && const [4, 6, 8].contains(sc)) {
         _discSearchCount = sc;
@@ -298,6 +307,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       _traceCropCtrl.text = '${p['cropItem'] ?? ''}'.trim();
       _traceCluesCtrl.text = '${p['extraClues'] ?? ''}'.trim();
       _traceUrlCtrl.text = '${p['sourceUrl'] ?? ''}'.trim();
+      _traceExcludeCtrl.text = '${p['excludeKeywords'] ?? ''}'.trim();
       final sc = (p['searchCount'] as num?)?.toInt();
       if (sc != null && const [4, 6, 8].contains(sc)) {
         _traceSearchCount = sc;
@@ -309,6 +319,30 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         _traceAgentManualOverride = true;
       }
     }
+  }
+
+  void _scrollToInputForm({bool unfocus = true}) {
+    if (unfocus) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = (_stage == 0 ? _discInputKey : _traceInputKey).currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.0,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      } else if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          0,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   void _selectQueueItem(FarmFinderQueueItem item) {
@@ -325,6 +359,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         _applyTraceResult(item);
       }
     }
+    _scrollToInputForm();
   }
 
   void _openQueueItemResult(FarmFinderQueueItem item) {
@@ -477,6 +512,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         'region': region,
         'cropItem': crop,
         'focusHint': _hintCtrl.text.trim(),
+        'excludeKeywords': _discExcludeCtrl.text.trim(),
         'searchCount': _discSearchCount,
         'mode': _discSearchCount >= 6 ? 'deep' : 'eco',
         'forceRefresh': _discForceRefresh,
@@ -489,6 +525,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         ),
       );
     }
+    _scrollToInputForm();
   }
 
   void _enqueueTrace() {
@@ -514,6 +551,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         'cropItem': _traceCropCtrl.text.trim(),
         'extraClues': _traceCluesCtrl.text.trim(),
         'sourceUrl': _traceUrlCtrl.text.trim(),
+        'excludeKeywords': _traceExcludeCtrl.text.trim(),
         'searchCount': _traceSearchCount,
         'mode': _traceSearchCount >= 6 ? 'deep' : 'eco',
         'agentMode': _traceAgentLoop ? 'agent' : 'rule',
@@ -527,6 +565,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         ),
       );
     }
+    _scrollToInputForm();
   }
 
   Future<void> _verifyDraftAddress(_TraceCandidateDraft draft) async {
@@ -830,10 +869,18 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   }
 
   void _transferToTrace(Map<String, dynamic> leader) {
+    final grp = ((leader['cropGroupName'] as String?) ?? '').trim();
+    final rawFarm = ((leader['farmName'] as String?) ?? '').trim();
+    final rep = ((leader['representative'] as String?) ?? '').trim();
+    final sameAsGroup = grp.isNotEmpty &&
+        rawFarm.isNotEmpty &&
+        rep.isNotEmpty &&
+        grp.replaceAll(RegExp(r'\s+'), '').toLowerCase() ==
+            rawFarm.replaceAll(RegExp(r'\s+'), '').toLowerCase();
     setState(() {
-      _traceGroupCtrl.text = (leader['cropGroupName'] as String?) ?? '';
-      _traceFarmCtrl.text = (leader['farmName'] as String?) ?? '';
-      _traceRepCtrl.text = (leader['representative'] as String?) ?? '';
+      _traceGroupCtrl.text = grp;
+      _traceFarmCtrl.text = sameAsGroup ? '' : rawFarm;
+      _traceRepCtrl.text = rep;
       _traceRegionCtrl.text = (leader['subRegion'] as String?) ?? _regionCtrl.text.trim();
       _traceCropCtrl.text = (leader['cropItem'] as String?) ?? _cropCtrl.text.trim();
       _traceCluesCtrl.text = [leader['summary'], leader['phone']]
@@ -844,6 +891,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       _stage = 1;
       _error = '';
     });
+    _scrollToInputForm();
   }
 
   Future<void> _openExternalUrl(String raw) async {
@@ -1589,6 +1637,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Card(
+          key: _discInputKey,
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
@@ -1618,6 +1667,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                   key: const Key('ff-hint'),
                   controller: _hintCtrl,
                   decoration: const InputDecoration(labelText: '보조 키워드 (선택, 예: 봉양면 · 명인)'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('ff-disc-exclude'),
+                  controller: _discExcludeCtrl,
+                  decoration: const InputDecoration(labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 카페)'),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -1862,6 +1917,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Card(
+          key: _traceInputKey,
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
@@ -1923,6 +1979,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                   key: const Key('ff-trace-url'),
                   controller: _traceUrlCtrl,
                   decoration: const InputDecoration(labelText: '참고 URL (선택)'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('ff-trace-exclude'),
+                  controller: _traceExcludeCtrl,
+                  decoration: const InputDecoration(labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 도매)'),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -2255,6 +2317,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
           child: ListView(
+            controller: _scrollCtrl,
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 48),
             children: [
               Row(

@@ -40,6 +40,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _naverSecretCtrl = TextEditingController();
   final _serperCtrl = TextEditingController();
   final _tavilyCtrl = TextEditingController();
+  final _firecrawlCtrl = TextEditingController();
   final _gapCtrl = TextEditingController();
   final _jusoCtrl = TextEditingController();
 
@@ -56,6 +57,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   bool _clearNaver = false;
   bool _clearSerper = false;
   bool _clearTavily = false;
+  bool _clearFirecrawl = false;
   bool _clearGap = false;
   bool _clearJuso = false;
   bool _clearWebhook = false;
@@ -89,6 +91,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     _naverSecretCtrl.dispose();
     _serperCtrl.dispose();
     _tavilyCtrl.dispose();
+    _firecrawlCtrl.dispose();
     _gapCtrl.dispose();
     _jusoCtrl.dispose();
     super.dispose();
@@ -170,6 +173,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
         },
         if (_clearSerper) 'clearSerper': true else if (_serperCtrl.text.trim().isNotEmpty) 'serperApiKey': _serperCtrl.text.trim(),
         if (_clearTavily) 'clearTavily': true else if (_tavilyCtrl.text.trim().isNotEmpty) 'tavilyApiKey': _tavilyCtrl.text.trim(),
+        if (_clearFirecrawl) 'clearFirecrawl': true else if (_firecrawlCtrl.text.trim().isNotEmpty) 'firecrawlApiKey': _firecrawlCtrl.text.trim(),
         if (_clearGap) 'clearGap': true else if (_gapCtrl.text.trim().isNotEmpty) 'dataGoKrApiKey': _gapCtrl.text.trim(),
         if (_clearJuso) 'clearJuso': true else if (_jusoCtrl.text.trim().isNotEmpty) 'jusoApiKey': _jusoCtrl.text.trim(),
       };
@@ -183,6 +187,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _naverSecretCtrl.clear();
       _serperCtrl.clear();
       _tavilyCtrl.clear();
+      _firecrawlCtrl.clear();
       _gapCtrl.clear();
       _jusoCtrl.clear();
       _clearGemini = false;
@@ -191,6 +196,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _clearNaver = false;
       _clearSerper = false;
       _clearTavily = false;
+      _clearFirecrawl = false;
       _clearGap = false;
       _clearJuso = false;
       _clearWebhook = false;
@@ -214,7 +220,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     });
     try {
       final res = await widget.client.call('farmfinder.diagnose', params: {
-        'keys': ['gemini', 'groq', 'openrouter', 'tavily', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'atfis', 'juso', 'sheets'],
+        'keys': ['gemini', 'groq', 'openrouter', 'tavily', 'firecrawl', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'atfis', 'juso', 'sheets'],
       });
       if (!mounted) return;
       setState(() {
@@ -694,6 +700,15 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   configured: envStatus['serper'] == true,
                   clearFlag: _clearSerper,
                   onClearChanged: (v) => _clearSerper = v,
+                ),
+                const SizedBox(height: 10),
+                _secretField(
+                  controller: _firecrawlCtrl,
+                  label: 'Firecrawl 본문 추출 API 키 (JS·차단 페이지 보조 · 선택)',
+                  configured: envStatus['firecrawl'] == true,
+                  clearFlag: _clearFirecrawl,
+                  onClearChanged: (v) => _clearFirecrawl = v,
+                  hint: 'fc-...',
                 ),
                 const SizedBox(height: 10),
                 TextField(
