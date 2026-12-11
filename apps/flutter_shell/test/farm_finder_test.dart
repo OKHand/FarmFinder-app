@@ -1175,10 +1175,23 @@ void main() {
 
     expect(capturedFeedback?['traceId'], 'FF2-cand-fb-1');
     expect(capturedFeedback?['candidateIndex'], 1);
-    expect(capturedFeedback?['errorType'], '');
+    expect(capturedFeedback?['errorType'], '직원 정답 확인');
     expect(capturedFeedback?['candidateAddress'], '경상북도 의성군 봉양면 도원리길 12');
     expect(capturedFeedback?['candidateScore'], 78);
     expect(capturedFeedback?['score'], 5);
     expect('${capturedFeedback?['candidateSources']}', contains('blog.naver.com'));
+
+    // 후보 카드 개별 숨기기(×) 확인
+    await tester.ensureVisible(find.byKey(const Key('ff-cand-dismiss-1')));
+    await tester.tap(find.byKey(const Key('ff-cand-dismiss-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('경기도 평택시 진위면 엘지로 10'), findsNothing);
+
+    // 완료된 검색 기록 개별 삭제(×) 확인 및 현재 열린 결과 정리 확인
+    await tester.ensureVisible(find.byKey(const Key('ff-queue-remove-0')));
+    await tester.tap(find.byKey(const Key('ff-queue-remove-0')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ff-queue-card')), findsNothing);
+    expect(find.text('경상북도 의성군 봉양면 도원리길 12'), findsNothing);
   });
 }

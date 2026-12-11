@@ -806,6 +806,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                       : () => setState(() {
                             fb.score = s;
                             fb.expanded = true;
+                            if (s >= 4 && fb.errorType.isEmpty) {
+                              fb.errorType = '직원 정답 확인';
+                            } else if (s <= 3 && (fb.errorType.isEmpty || fb.errorType == '직원 정답 확인')) {
+                              fb.errorType = '주소오탐';
+                            }
                           }),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
@@ -927,6 +932,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                             setState(() {
                               draft.score = s;
                               draft.expanded = true;
+                              if (s >= 4 && draft.errorType.isEmpty) {
+                                draft.errorType = '직원 정답 확인';
+                              } else if (s <= 3 && (draft.errorType.isEmpty || draft.errorType == '직원 정답 확인')) {
+                                draft.errorType = '주소오탐';
+                              }
                             });
                           },
                     icon: Icon(
@@ -1388,7 +1398,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     padding: EdgeInsets.zero,
                     tooltip: '대기 취소',
                     icon: const Icon(Icons.close, size: 17, color: kHangyeolMuted),
-                    onPressed: () => _queue.removeItem(item.id),
+                    onPressed: () => _removeQueueItem(item),
                   )
                 else if (item.status == FarmFinderJobStatus.running)
                   TextButton(
@@ -1431,9 +1441,19 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     padding: EdgeInsets.zero,
                     tooltip: '목록에서 제거',
                     icon: const Icon(Icons.close, size: 17, color: kHangyeolMuted),
-                    onPressed: isRetryingAnalysis ? null : () => _queue.removeItem(item.id),
+                    onPressed: isRetryingAnalysis ? null : () => _removeQueueItem(item),
                   ),
-                ] else if (item.status == FarmFinderJobStatus.error ||
+                ] else if (item.status == FarmFinderJobStatus.done)
+                  IconButton(
+                    key: Key('ff-queue-remove-$index'),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    padding: EdgeInsets.zero,
+                    tooltip: '검색 기록 삭제',
+                    icon: const Icon(Icons.close, size: 17, color: kHangyeolMuted),
+                    onPressed: () => _removeQueueItem(item),
+                  )
+                else if (item.status == FarmFinderJobStatus.error ||
                     item.status == FarmFinderJobStatus.cancelled) ...[
                   IconButton(
                     key: Key('ff-queue-retry-$index'),
@@ -1451,7 +1471,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     padding: EdgeInsets.zero,
                     tooltip: '목록에서 제거',
                     icon: const Icon(Icons.close, size: 17, color: kHangyeolMuted),
-                    onPressed: () => _queue.removeItem(item.id),
+                    onPressed: () => _removeQueueItem(item),
                   ),
                 ],
               ],
@@ -1460,6 +1480,41 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         ),
       ),
     );
+  }
+
+  void _removeQueueItem(FarmFinderQueueItem item) {
+    if (!_queue.removeItem(item.id)) return;
+    if (!mounted) return;
+    setState(() {
+      if (item.id == _selectedDiscJobId) {
+        _selectedDiscJobId = null;
+        _discResult = null;
+        _clearLeaderMemos();
+      }
+      if (item.id == _selectedTraceJobId) {
+        _selectedTraceJobId = null;
+        _traceResult = null;
+        _clearTraceDrafts();
+      }
+    });
+  }
+
+  void _clearFinishedQueue() {
+    _queue.clearFinished();
+    if (!mounted) return;
+    final remainingIds = _queue.items.map((it) => it.id).toSet();
+    setState(() {
+      if (_selectedDiscJobId != null && !remainingIds.contains(_selectedDiscJobId)) {
+        _selectedDiscJobId = null;
+        _discResult = null;
+        _clearLeaderMemos();
+      }
+      if (_selectedTraceJobId != null && !remainingIds.contains(_selectedTraceJobId)) {
+        _selectedTraceJobId = null;
+        _traceResult = null;
+        _clearTraceDrafts();
+      }
+    });
   }
 
   Widget _buildQueueSection() {
@@ -1514,7 +1569,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                             minimumSize: const Size(0, 28),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          onPressed: _queue.clearFinished,
+                          onPressed: _clearFinishedQueue,
                           child: const Text('기록 정리', style: TextStyle(fontSize: 12)),
                         ),
                       IconButton(
@@ -2241,7 +2296,6 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               ),
             ),
           ),
-          _buildFeedbackCard(res: res, stageLabel: '2단계'),
           const SizedBox(height: 6),
           for (var i = 0; i < _traceDrafts.length; i++)
             Builder(builder: (context) {
@@ -2273,6 +2327,20 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                               style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                             ),
                           ),
+                          IconButton(
+                            key: Key('ff-cand-dismiss-$i'),
+                            visualDensity: VisualDensity.compact,
+                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                            padding: EdgeInsets.zero,
+                            tooltip: '이 후보 숨기기',
+                            icon: const Icon(Icons.close, size: 16, color: kHangyeolMuted),
+                            onPressed: () {
+                              setState(() {
+                                final removed = _traceDrafts.removeAt(i);
+                                removed.dispose();
+                              });
+                            },
+                          ),
                         ],
                       ),
                       if (d.confidenceReasons.isNotEmpty) ...[
@@ -2287,7 +2355,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                                 reason.contains('대기') ||
                                 reason.contains('제외') ||
                                 reason.contains('미확인') ||
-                                reason.contains('초과');
+                                reason.contains('초과') ||
+                                reason.contains('불일치') ||
+                                reason.contains('주의');
                             return _badge(
                               reason,
                               bg: isCaution ? const Color(0xfffff3e0) : kHangyeolTint,
@@ -2468,6 +2538,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 ),
               );
             }),
+          const SizedBox(height: 6),
+          _buildFeedbackCard(res: res, stageLabel: '2단계'),
         ],
       ],
     );
