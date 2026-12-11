@@ -131,53 +131,39 @@ jobs:
           set -euo pipefail
           mkdir -p "$HOME/.gradle/init.d"
           cat > "$HOME/.gradle/init.d/maven-mirror.gradle" <<'EOF'
-          def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2'
+          def mirrorUri = URI.create('https://maven-central.storage-download.googleapis.com/maven2')
+          def rewriteRepo = { repo ->
+              if (repo instanceof MavenArtifactRepository) {
+                  def u = repo.url.toString()
+                  if (u.startsWith('https://repo.maven.apache.org/maven2') || u.startsWith('https://repo1.maven.org/maven2')) {
+                      repo.url = mirrorUri
+                  }
+              }
+          }
           gradle.beforeSettings { settings ->
               settings.pluginManagement.repositories {
                   maven {
                       name = 'GoogleMavenCentralMirror'
-                      url = uri(mirrorUrl)
+                      url = mirrorUri
                   }
+                  all rewriteRepo
+              }
+              settings.dependencyResolutionManagement.repositories {
+                  maven {
+                      name = 'GoogleMavenCentralMirror'
+                      url = mirrorUri
+                  }
+                  all rewriteRepo
               }
           }
           allprojects {
               buildscript {
                   repositories {
-                      all { repo ->
-                          if (repo instanceof MavenArtifactRepository) {
-                              def u = repo.url.toString()
-                              if (u.startsWith('https://repo.maven.apache.org/maven2') || u.startsWith('https://repo1.maven.org/maven2')) {
-                                  repo.url = uri(mirrorUrl)
-                              }
-                          }
-                      }
-                  }
-                  if (repositories.findByName('GoogleMavenCentralMirror') == null) {
-                      def r = repositories.maven {
-                          name = 'GoogleMavenCentralMirror'
-                          url = uri(mirrorUrl)
-                      }
-                      repositories.remove(r)
-                      repositories.addFirst(r)
+                      all rewriteRepo
                   }
               }
               repositories {
-                  all { repo ->
-                      if (repo instanceof MavenArtifactRepository) {
-                          def u = repo.url.toString()
-                          if (u.startsWith('https://repo.maven.apache.org/maven2') || u.startsWith('https://repo1.maven.org/maven2')) {
-                              repo.url = uri(mirrorUrl)
-                          }
-                      }
-                  }
-              }
-              if (repositories.findByName('GoogleMavenCentralMirror') == null) {
-                  def r = repositories.maven {
-                      name = 'GoogleMavenCentralMirror'
-                      url = uri(mirrorUrl)
-                  }
-                  repositories.remove(r)
-                  repositories.addFirst(r)
+                  all rewriteRepo
               }
           }
           EOF
