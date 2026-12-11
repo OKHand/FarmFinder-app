@@ -146,6 +146,8 @@ jobs:
                       name = 'GoogleMavenCentralMirror'
                       url = mirrorUri
                   }
+                  google()
+                  gradlePluginPortal()
                   all rewriteRepo
               }
               settings.dependencyResolutionManagement.repositories {
@@ -153,6 +155,7 @@ jobs:
                       name = 'GoogleMavenCentralMirror'
                       url = mirrorUri
                   }
+                  google()
                   all rewriteRepo
               }
           }
