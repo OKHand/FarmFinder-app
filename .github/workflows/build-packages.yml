@@ -134,7 +134,10 @@ jobs:
           def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2'
           gradle.beforeSettings { settings ->
               settings.pluginManagement.repositories {
-                  maven { url = uri(mirrorUrl) }
+                  maven {
+                      name = 'GoogleMavenCentralMirror'
+                      url = uri(mirrorUrl)
+                  }
               }
           }
           allprojects {
@@ -149,7 +152,14 @@ jobs:
                           }
                       }
                   }
-                  repositories.addFirst(repositories.maven { url = uri(mirrorUrl) })
+                  if (repositories.findByName('GoogleMavenCentralMirror') == null) {
+                      def r = repositories.maven {
+                          name = 'GoogleMavenCentralMirror'
+                          url = uri(mirrorUrl)
+                      }
+                      repositories.remove(r)
+                      repositories.addFirst(r)
+                  }
               }
               repositories {
                   all { repo ->
@@ -161,7 +171,14 @@ jobs:
                       }
                   }
               }
-              repositories.addFirst(repositories.maven { url = uri(mirrorUrl) })
+              if (repositories.findByName('GoogleMavenCentralMirror') == null) {
+                  def r = repositories.maven {
+                      name = 'GoogleMavenCentralMirror'
+                      url = uri(mirrorUrl)
+                  }
+                  repositories.remove(r)
+                  repositories.addFirst(r)
+              }
           }
           EOF
           flutter build apk --release --no-pub --build-name="$APP_VERSION" --build-number="$APP_BUILD_NUMBER" --dart-define-from-file=../../config/online.json
