@@ -806,11 +806,6 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                       : () => setState(() {
                             fb.score = s;
                             fb.expanded = true;
-                            if (s >= 4 && fb.errorType.isEmpty) {
-                              fb.errorType = '정확';
-                            } else if (s <= 3 && fb.errorType == '정확') {
-                              fb.errorType = '주소오탐';
-                            }
                           }),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
