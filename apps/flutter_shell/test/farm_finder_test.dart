@@ -509,6 +509,10 @@ void main() {
     await tester.tap(find.byKey(const Key('ff-fb-t-star-5')));
     await tester.pumpAndSettle();
 
+    final confirmAnswer = find.byKey(const Key('ff-fb-t-err-직원 정답 확인'));
+    await tester.ensureVisible(confirmAnswer);
+    await tester.tap(confirmAnswer);
+    await tester.pump();
     await tester.enterText(find.byKey(const Key('ff-fb-t-keywords')), '스마트스토어');
     await tester.enterText(find.byKey(const Key('ff-fb-t-memo')), '정확한 농가 도로명주소 확인');
     await tester.ensureVisible(find.byKey(const Key('ff-fb-t-submit')));
@@ -521,7 +525,7 @@ void main() {
     expect(fbCall.params?['stage'], '2단계');
     expect(fbCall.params?['algoVersion'], 'ff-algo-1.1');
     expect(fbCall.params?['score'], 5);
-    expect(fbCall.params?['errorType'], '정확');
+    expect(fbCall.params?['errorType'], '직원 정답 확인');
     expect(fbCall.params?['effectiveKeywords'], '스마트스토어');
     expect(fbCall.params?['answerMemo'], '정확한 농가 도로명주소 확인');
     expect(find.text('5점 저장됨'), findsOneWidget);

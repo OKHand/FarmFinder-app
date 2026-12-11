@@ -82,7 +82,7 @@ class _TraceCandidateDraft {
 
 class _FeedbackDraft {
   int score = 0;
-  String errorType = '정확';
+  String errorType = '';
   final TextEditingController keywordsCtrl = TextEditingController();
   final TextEditingController memoCtrl = TextEditingController();
   bool submitting = false;
@@ -139,7 +139,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   final Map<String, _FeedbackDraft> _feedbackDrafts = {};
 
   static const _feedbackErrorTypes = [
-    '정확',
+    '직원 정답 확인',
+    '판단 어려움',
     '주소오탐',
     '전화오탐',
     '공공기관',
@@ -779,11 +780,6 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                             setState(() {
                               draft.score = s;
                               draft.expanded = true;
-                              if (s >= 4) {
-                                draft.errorType = '정확';
-                              } else if (draft.errorType == '정확') {
-                                draft.errorType = '주소오탐';
-                              }
                             });
                           },
                     icon: Icon(
