@@ -34,7 +34,10 @@ class FarmFinderPage extends StatefulWidget {
 
 class _TraceCandidateDraft {
   _TraceCandidateDraft(Map<String, dynamic> raw)
-      : cropGroupName = (raw['cropGroupName'] as String?) ?? '',
+      : originalRoad = (raw['roadAddress'] as String?) ?? '',
+        originalJibun = (raw['jibunAddress'] as String?) ?? '',
+        originalPhone = (raw['phone'] as String?) ?? '',
+        cropGroupName = (raw['cropGroupName'] as String?) ?? '',
         farmName = (raw['farmName'] as String?) ?? '',
         representative = (raw['representative'] as String?) ?? '',
         cropItem = (raw['cropItem'] as String?) ?? '',
@@ -58,6 +61,9 @@ class _TraceCandidateDraft {
               .where((e) => e.isNotEmpty),
         );
 
+  final String originalRoad;
+  final String originalJibun;
+  final String originalPhone;
   final String cropGroupName;
   final String farmName;
   final String representative;
@@ -88,6 +94,8 @@ class _TraceCandidateDraft {
 
 class _FeedbackDraft {
   int score = 0;
+  final correctAddress = TextEditingController();
+  final evidenceUrl = TextEditingController();
   String errorType = '';
   final TextEditingController keywordsCtrl = TextEditingController();
   final TextEditingController memoCtrl = TextEditingController();
@@ -96,6 +104,8 @@ class _FeedbackDraft {
   bool expanded = false;
 
   void dispose() {
+    correctAddress.dispose();
+    evidenceUrl.dispose();
     keywordsCtrl.dispose();
     memoCtrl.dispose();
   }
@@ -146,6 +156,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
 
   static const _feedbackErrorTypes = [
     '직원 정답 확인',
+    '오답 확정',
     '판단 어려움',
     '주소오탐',
     '전화오탐',
@@ -709,6 +720,17 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     int? candidateScore,
   }) async {
     if (!widget.canWrite || draft.submitting || draft.score < 1 || draft.score > 5) return;
+    final address = draft.correctAddress.text.trim();
+    final url = draft.evidenceUrl.text.trim();
+    final uri = Uri.tryParse(url);
+    if (url.isNotEmpty && (uri == null || !['https', 'http'].contains(uri.scheme) || uri.host.isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('웹 주소를 확인하세요.')));
+      return;
+    }
+    if (address.isNotEmpty && draft.errorType == '판단 어려움') {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('정답 주소를 저장하려면 판단 보류를 해제하세요.')));
+      return;
+    }
     setState(() {
       draft.submitting = true;
       _error = '';
@@ -720,6 +742,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         'algoVersion': algoVersion,
         'score': draft.score,
         'errorType': draft.errorType,
+        'reviewVersion': 2,
+        if (address.isNotEmpty) 'correctAddress': address,
+        if (url.isNotEmpty) 'evidenceUrl': url,
         'effectiveKeywords': draft.keywordsCtrl.text.trim(),
         'answerMemo': draft.memoCtrl.text.trim(),
       };
@@ -756,6 +781,27 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     }
   }
 
+  Widget _answerFields(_FeedbackDraft draft, {String original = ''}) {
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      title: const Text('정답 주소 및 출처 입력', style: TextStyle(fontSize: 13)),
+      children: [
+        if (original.isNotEmpty) Text('채점 대상 원본 · $original'),
+        TextField(
+          controller: draft.correctAddress,
+          maxLength: 160,
+          decoration: const InputDecoration(labelText: '직접 확인한 정답 주소 (선택)'),
+        ),
+        TextField(
+          controller: draft.evidenceUrl,
+          keyboardType: TextInputType.url,
+          maxLength: 500,
+          decoration: const InputDecoration(labelText: '확인한 출처 URL (선택)'),
+        ),
+      ],
+    );
+  }
+
   Widget _buildCandidateFeedbackSection({
     required Map<String, dynamic> res,
     required int index,
@@ -766,9 +812,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     if (traceId.isEmpty) return const SizedBox.shrink();
     final algoVersion = (res['algoVersion'] as String?)?.trim() ?? '';
     final fb = _feedbackFor('$traceId#cand-$index');
-    final addr = cand.roadCtrl.text.trim().isNotEmpty
-        ? cand.roadCtrl.text.trim()
-        : cand.jibunCtrl.text.trim();
+    final addr = cand.originalRoad.trim().isEmpty ? cand.originalJibun : cand.originalRoad;
     final srcParts = <String>[
       ...cand.sourceLabels,
       ...cand.sourceUrls.map(_shortHostLabel),
@@ -806,11 +850,6 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                       : () => setState(() {
                             fb.score = s;
                             fb.expanded = true;
-                            if (s >= 4 && fb.errorType.isEmpty) {
-                              fb.errorType = '직원 정답 확인';
-                            } else if (s <= 3 && (fb.errorType.isEmpty || fb.errorType == '직원 정답 확인')) {
-                              fb.errorType = '주소오탐';
-                            }
                           }),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
@@ -842,6 +881,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               ],
             ),
             const SizedBox(height: 6),
+            _answerFields(fb, original: addr),
             TextField(
               controller: fb.memoCtrl,
               decoration: const InputDecoration(
@@ -863,7 +903,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                           draft: fb,
                           candidateIndex: index + 1,
                           candidateAddress: addr,
-                          candidatePhone: cand.phoneCtrl.text.trim(),
+                          candidatePhone: cand.originalPhone,
                           candidateSources: uniqueSrc,
                           candidateScore: cand.confidenceScore,
                         ),
@@ -932,11 +972,6 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                             setState(() {
                               draft.score = s;
                               draft.expanded = true;
-                              if (s >= 4 && draft.errorType.isEmpty) {
-                                draft.errorType = '직원 정답 확인';
-                              } else if (s <= 3 && (draft.errorType.isEmpty || draft.errorType == '직원 정답 확인')) {
-                                draft.errorType = '주소오탐';
-                              }
                             });
                           },
                     icon: Icon(
@@ -973,6 +1008,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 ],
               ),
               const SizedBox(height: 8),
+              if (stageLabel == '2단계') _answerFields(draft),
               TextField(
                 key: Key('$keyPrefix-keywords'),
                 controller: draft.keywordsCtrl,
@@ -2106,6 +2142,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
 
   Widget _buildStage2() {
     final res = _traceResult;
+    final previous = _findQueueItemById(_selectedTraceJobId);
     final usage = Map<String, dynamic>.from(res?['usageSummary'] as Map? ?? {});
     final verified = List<Map<String, dynamic>>.from(
       (res?['verifiedAddresses'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
@@ -2256,6 +2293,23 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
             item: _findQueueItemById(_selectedTraceJobId),
             stageKey: 'trace',
           ),
+          if (previous != null && widget.canWrite)
+            TextButton.icon(
+              key: const Key('ff-replay'),
+              onPressed: _queue.runningItem != null
+                  ? null
+                  : () {
+                      final params = Map<String, dynamic>.from(previous.params)
+                        ..remove('jobId')
+                        ..['forceRefresh'] = true
+                        ..['compareTraceId'] = res['traceId'];
+                      _queue.enqueue(type: FarmFinderJobType.trace, title: previous.title, params: params);
+                    },
+              icon: const Icon(Icons.replay),
+              label: const Text('같은 조건으로 새로 검색'),
+            ),
+          if (res['reviewSummary'] is String)
+            Text(res['reviewSummary'] as String),
           if ((res['notice'] as String? ?? '').isNotEmpty)
             Card(
               color: const Color(0xfffff8e1),

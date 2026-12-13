@@ -1175,7 +1175,8 @@ void main() {
 
     expect(capturedFeedback?['traceId'], 'FF2-cand-fb-1');
     expect(capturedFeedback?['candidateIndex'], 1);
-    expect(capturedFeedback?['errorType'], '직원 정답 확인');
+    expect(capturedFeedback?['errorType'], '');
+    expect(capturedFeedback?['reviewVersion'], 2);
     expect(capturedFeedback?['candidateAddress'], '경상북도 의성군 봉양면 도원리길 12');
     expect(capturedFeedback?['candidateScore'], 78);
     expect(capturedFeedback?['score'], 5);
