@@ -392,13 +392,13 @@ class _GeoProjection {
 }
 
 Color _choroplethColorForValue(double value, double maxValue) {
-  if (value <= 0 || maxValue <= 0) return const Color(0xfff1f5f2);
+  if (value <= 0 || maxValue <= 0) return const Color(0xfff1f4f1);
   final t = math.sqrt((value / maxValue).clamp(0.0, 1.0));
-  if (t <= 0.25) return const Color(0xffd7ede0);
-  if (t <= 0.45) return const Color(0xff9fd4b6);
-  if (t <= 0.65) return const Color(0xff5eb385);
-  if (t <= 0.83) return const Color(0xff2e8a5c);
-  return const Color(0xff16553b);
+  if (t <= 0.22) return const Color(0xffd7ecd2);
+  if (t <= 0.42) return const Color(0xff9cd394);
+  if (t <= 0.62) return const Color(0xff62b75b);
+  if (t <= 0.82) return const Color(0xff34923c);
+  return const Color(0xff196728);
 }
 
 class KoreaChoroplethMap extends StatefulWidget {
@@ -410,7 +410,12 @@ class KoreaChoroplethMap extends StatefulWidget {
     this.focusSido,
     this.focusSigungu,
     this.unitLabel = 'ha',
+    this.metricTitle = '재배면적(ha)',
     this.metricDecimals = 0,
+    this.canZoomOutLevel = false,
+    this.upLevelLabel,
+    this.onZoomOutLevel,
+    this.onResetToNational,
     this.onSelectRegion,
     this.height = 410,
   });
@@ -421,7 +426,12 @@ class KoreaChoroplethMap extends StatefulWidget {
   final String? focusSido;
   final String? focusSigungu;
   final String unitLabel;
+  final String metricTitle;
   final int metricDecimals;
+  final bool canZoomOutLevel;
+  final String? upLevelLabel;
+  final VoidCallback? onZoomOutLevel;
+  final VoidCallback? onResetToNational;
   final ValueChanged<KoreaMapFeature?>? onSelectRegion;
   final double height;
 
@@ -432,6 +442,7 @@ class KoreaChoroplethMap extends StatefulWidget {
 class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
   final TransformationController _transformCtrl = TransformationController();
   String? _hoveredRegion;
+  Size _lastCanvasSize = Size.zero;
 
   @override
   void didUpdateWidget(covariant KoreaChoroplethMap oldWidget) {
@@ -440,6 +451,7 @@ class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
         oldWidget.focusSido != widget.focusSido ||
         oldWidget.focusSigungu != widget.focusSigungu) {
       _transformCtrl.value = Matrix4.identity();
+      _hoveredRegion = null;
     }
   }
 
@@ -447,6 +459,47 @@ class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
   void dispose() {
     _transformCtrl.dispose();
     super.dispose();
+  }
+
+  void _zoomBy(double factor) {
+    final curScale = _transformCtrl.value.getMaxScaleOnAxis();
+    if (factor < 1.0 && curScale <= 1.05) {
+      _transformCtrl.value = Matrix4.identity();
+      if (widget.canZoomOutLevel) {
+        widget.onZoomOutLevel?.call();
+      }
+      return;
+    }
+    final nextScale = (curScale * factor).clamp(1.0, 6.0);
+    if ((nextScale - 1.0).abs() < 0.04) {
+      setState(() => _transformCtrl.value = Matrix4.identity());
+      return;
+    }
+    final cx = _lastCanvasSize.width * 0.5;
+    final cy = _lastCanvasSize.height * 0.5;
+    final curTx = _transformCtrl.value.storage[12];
+    final curTy = _transformCtrl.value.storage[13];
+    final ratio = nextScale / curScale;
+    final nextTx = cx - (cx - curTx) * ratio;
+    final nextTy = cy - (cy - curTy) * ratio;
+    final m = Matrix4.identity();
+    m.setEntry(0, 0, nextScale);
+    m.setEntry(1, 1, nextScale);
+    m.setEntry(0, 3, nextTx);
+    m.setEntry(1, 3, nextTy);
+    setState(() => _transformCtrl.value = m);
+  }
+
+  void _handleInteractionEnd(ScaleEndDetails details) {
+    final curScale = _transformCtrl.value.getMaxScaleOnAxis();
+    if (curScale < 0.88) {
+      setState(() => _transformCtrl.value = Matrix4.identity());
+      if (widget.canZoomOutLevel) {
+        widget.onZoomOutLevel?.call();
+      }
+    } else if (curScale < 1.0) {
+      setState(() => _transformCtrl.value = Matrix4.identity());
+    }
   }
 
   KoreaMapFeature? _hitTest(Offset localPos, Size size) {
@@ -484,6 +537,26 @@ class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
     return hits.first;
   }
 
+  KoreaMapFeature? _findActiveTooltipFeature(KoreaMapDataset ds) {
+    final targetKey = _hoveredRegion ??
+        (ds.level == 'emd' ? widget.selectedRegion : null);
+    if (targetKey == null || targetKey.isEmpty) return null;
+    final hasFocusSido = widget.focusSido != null &&
+        widget.focusSido!.isNotEmpty &&
+        widget.focusSido != '전체';
+    final hasFocusSigungu = ds.level == 'emd' &&
+        widget.focusSigungu != null &&
+        widget.focusSigungu!.isNotEmpty;
+    for (final f in ds.features) {
+      if (hasFocusSido && f.sido != widget.focusSido) continue;
+      if (hasFocusSigungu && !_matchesFocusSigungu(f, widget.focusSigungu)) continue;
+      if (f.fullName == targetKey || _matchesSelectedRegion(f, targetKey)) {
+        return f;
+      }
+    }
+    return null;
+  }
+
   double get _maxValue {
     var m = 0.0;
     for (final v in widget.valuesByRegion.values) {
@@ -496,6 +569,11 @@ class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
   Widget build(BuildContext context) {
     final ds = widget.dataset;
     final maxVal = _maxValue;
+    final hintText = ds?.level == 'sido'
+        ? '도·광역시 탭 → 시군구 이동 · 확대/축소 가능'
+        : (ds?.level == 'sigungu'
+            ? '시·군·구 탭 → 읍·면·동 이동 · 축소(−)로 전국 복귀'
+            : '읍·면·동 탭 → 수치 확인 · 축소(−)로 시군구 복귀');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -503,24 +581,39 @@ class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
         Container(
           height: widget.height,
           decoration: BoxDecoration(
-            color: const Color(0xfff8fbf9),
+            color: Colors.white,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: kHangyeolBorder),
           ),
           clipBehavior: Clip.antiAlias,
           child: ds == null
               ? const Center(child: CircularProgressIndicator(strokeWidth: 2.2))
-              : Stack(
-                  children: [
-                    Positioned.fill(
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          final size = Size(constraints.maxWidth, constraints.maxHeight);
-                          return InteractiveViewer(
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final size = Size(constraints.maxWidth, constraints.maxHeight);
+                    _lastCanvasSize = size;
+                    final tooltipFeat = _findActiveTooltipFeature(ds);
+                    Offset? tooltipPos;
+                    if (tooltipFeat != null) {
+                      final proj = _GeoProjection.fit(
+                        dataset: ds,
+                        size: size,
+                        focusSido: widget.focusSido,
+                        focusSigungu: widget.focusSigungu,
+                      );
+                      final rawPt = proj.project(tooltipFeat.labelPos.dx, tooltipFeat.labelPos.dy);
+                      tooltipPos = MatrixUtils.transformPoint(_transformCtrl.value, rawPt);
+                    }
+                    return Stack(
+                      children: [
+                        Positioned.fill(
+                          child: InteractiveViewer(
                             transformationController: _transformCtrl,
-                            minScale: 1.0,
+                            minScale: 0.65,
                             maxScale: 6.0,
+                            onInteractionEnd: _handleInteractionEnd,
                             child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
                               onHover: (ev) {
                                 final hit = _hitTest(ev.localPosition, size);
                                 final next = hit?.fullName;
@@ -553,47 +646,181 @@ class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
                                 ),
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Material(
-                        color: Colors.white.withValues(alpha: 0.92),
-                        borderRadius: BorderRadius.circular(10),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: '화면 맞춤',
-                              visualDensity: VisualDensity.compact,
-                              iconSize: 18,
-                              onPressed: () => _transformCtrl.value = Matrix4.identity(),
-                              icon: const Icon(Icons.fit_screen_outlined, color: kHangyeolInk),
+                          ),
+                        ),
+                        if (tooltipFeat != null && tooltipPos != null)
+                          Positioned(
+                            left: (tooltipPos.dx - 76).clamp(8.0, math.max(8.0, size.width - 164.0)),
+                            top: (tooltipPos.dy - 68).clamp(44.0, math.max(44.0, size.height - 92.0)),
+                            child: IgnorePointer(
+                              child: Container(
+                                key: const Key('map-floating-tooltip'),
+                                constraints: const BoxConstraints(minWidth: 118, maxWidth: 162),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.96),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: const Color(0xff196728), width: 1.1),
+                                  boxShadow: const [
+                                    BoxShadow(color: Color(0x24000000), blurRadius: 8, offset: Offset(0, 3)),
+                                  ],
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      tooltipFeat.name,
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: kHangyeolInk,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${widget.metricTitle} ${_formatNumber(_lookupFeatureValue(tooltipFeat, widget.valuesByRegion), decimals: widget.metricDecimals)}',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xff196728),
+                                      ),
+                                    ),
+                                    if (ds.level != 'emd')
+                                      Text(
+                                        ds.level == 'sido' ? '클릭 시 시군구 이동' : '클릭 시 읍면동 이동',
+                                        style: const TextStyle(fontSize: 10, color: kHangyeolMuted),
+                                      ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          ],
+                          ),
+                        if (widget.canZoomOutLevel)
+                          Positioned(
+                            top: 8,
+                            left: 8,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (widget.onResetToNational != null)
+                                  Material(
+                                    color: Colors.white.withValues(alpha: 0.95),
+                                    elevation: 1,
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: InkWell(
+                                      key: const Key('map-canvas-national-btn'),
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: widget.onResetToNational,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(color: kHangyeolBorder),
+                                        ),
+                                        child: const Text(
+                                          '전국',
+                                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                if (widget.upLevelLabel != null && widget.upLevelLabel!.isNotEmpty && widget.onZoomOutLevel != null) ...[
+                                  const SizedBox(width: 6),
+                                  Material(
+                                    color: Colors.white.withValues(alpha: 0.95),
+                                    elevation: 1,
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: InkWell(
+                                      key: const Key('map-canvas-up-btn'),
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: widget.onZoomOutLevel,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(color: kHangyeolChipBorder),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.arrow_back_ios_new, size: 11, color: kHangyeolPrimary),
+                                            const SizedBox(width: 3),
+                                            Text(
+                                              widget.upLevelLabel!,
+                                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kHangyeolPrimary),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        Positioned(
+                          top: 8,
+                          right: 8,
+                          child: Material(
+                            color: Colors.white.withValues(alpha: 0.94),
+                            elevation: 1,
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: kHangyeolBorder),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    key: const Key('map-zoom-in-btn'),
+                                    tooltip: '확대',
+                                    visualDensity: VisualDensity.compact,
+                                    iconSize: 18,
+                                    onPressed: () => _zoomBy(1.35),
+                                    icon: const Icon(Icons.add, color: kHangyeolInk),
+                                  ),
+                                  IconButton(
+                                    key: const Key('map-zoom-out-btn'),
+                                    tooltip: widget.canZoomOutLevel ? '축소 / 상위 단계로' : '축소',
+                                    visualDensity: VisualDensity.compact,
+                                    iconSize: 18,
+                                    onPressed: () => _zoomBy(1 / 1.35),
+                                    icon: const Icon(Icons.remove, color: kHangyeolInk),
+                                  ),
+                                  IconButton(
+                                    tooltip: '화면 맞춤',
+                                    visualDensity: VisualDensity.compact,
+                                    iconSize: 18,
+                                    onPressed: () => setState(() => _transformCtrl.value = Matrix4.identity()),
+                                    icon: const Icon(Icons.fit_screen_outlined, color: kHangyeolInk),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    Positioned(
-                      left: 10,
-                      bottom: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.88),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: kHangyeolDivider),
+                        Positioned(
+                          left: 10,
+                          bottom: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.90),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: kHangyeolDivider),
+                            ),
+                            child: Text(
+                              hintText,
+                              style: const TextStyle(fontSize: 10.5, color: kHangyeolMuted),
+                            ),
+                          ),
                         ),
-                        child: const Text(
-                          '지역을 누르면 세부 수치 확인 · 확대/이동 가능',
-                          style: TextStyle(fontSize: 10.5, color: kHangyeolMuted),
-                        ),
-                      ),
-                    ),
-                  ],
+                      ],
+                    );
+                  },
                 ),
         ),
         const SizedBox(height: 8),
@@ -729,22 +956,22 @@ class _KoreaMapPainter extends CustomPainter {
     final selectedFeats = <KoreaMapFeature>[];
     KoreaMapFeature? hoveredFeat;
 
-    // 1) Base polygons pass
+    // 1) Base polygons pass — render standalone focused region without gray neighbor clutter
     for (final feat in dataset.features) {
-      if (isEmdFocused && ((hasFocus && feat.sido != focusSido) || !_matchesFocusSigungu(feat, focusSigungu))) {
+      if (hasFocus && feat.sido != focusSido) {
         continue;
       }
-      final dimmed = hasFocus && feat.sido != focusSido;
+      if (isEmdFocused && !_matchesFocusSigungu(feat, focusSigungu)) {
+        continue;
+      }
       if (_matchesSelectedRegion(feat, selectedRegion)) selectedFeats.add(feat);
       if (feat.fullName == hoveredRegion) hoveredFeat = feat;
 
       final val = _lookupFeatureValue(feat, valuesByRegion);
-      fillPaint.color = dimmed
-          ? const Color(0xfff0f2f0)
-          : _choroplethColorForValue(val, maxValue);
+      fillPaint.color = _choroplethColorForValue(val, maxValue);
 
       strokePaint
-        ..color = dimmed ? const Color(0xffdfe5e1) : Colors.white.withValues(alpha: 0.92)
+        ..color = val > 0 ? Colors.white.withValues(alpha: 0.94) : const Color(0xffd2ddd5)
         ..strokeWidth = dataset.level == 'sido'
             ? 1.15
             : (isEmdFocused ? 1.05 : (hasFocus ? 1.0 : 0.45));
@@ -760,8 +987,8 @@ class _KoreaMapPainter extends CustomPainter {
     if (hoveredFeat != null && !selectedFeats.contains(hoveredFeat)) {
       final hPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..color = const Color(0xff0b3d28)
-        ..strokeWidth = 1.6
+        ..color = const Color(0xff14451f)
+        ..strokeWidth = 1.8
         ..strokeJoin = StrokeJoin.round;
       for (final ring in hoveredFeat.rings) {
         canvas.drawPath(_buildPath(ring, proj), hPaint);
@@ -772,8 +999,8 @@ class _KoreaMapPainter extends CustomPainter {
     if (selectedFeats.isNotEmpty) {
       final sPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..color = const Color(0xffc85a17)
-        ..strokeWidth = 2.4
+        ..color = const Color(0xff14451f)
+        ..strokeWidth = 2.2
         ..strokeJoin = StrokeJoin.round;
       for (final sf in selectedFeats) {
         for (final ring in sf.rings) {
@@ -805,7 +1032,7 @@ class _KoreaMapPainter extends CustomPainter {
 
     final maxLabels = dataset.level == 'sido'
         ? 17
-        : (isEmdFocused ? 40 : (hasFocus ? 28 : 16));
+        : (isEmdFocused ? 40 : (hasFocus ? 32 : 16));
     var drawnCount = 0;
 
     for (final feat in labelCandidates) {
@@ -825,10 +1052,10 @@ class _KoreaMapPainter extends CustomPainter {
           style: TextStyle(
             fontSize: dataset.level == 'sido'
                 ? 10.5
-                : (isEmdFocused ? 9.2 : 9.5),
+                : (isEmdFocused ? 9.4 : 9.8),
             fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
             color: isSelected
-                ? const Color(0xff9c3d06)
+                ? const Color(0xff14451f)
                 : (darkBg ? Colors.white : kHangyeolInk),
             shadows: darkBg
                 ? null
@@ -900,12 +1127,12 @@ class _MapColorLegend extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const swatches = <Color>[
-      Color(0xfff1f5f2),
-      Color(0xffd7ede0),
-      Color(0xff9fd4b6),
-      Color(0xff5eb385),
-      Color(0xff2e8a5c),
-      Color(0xff16553b),
+      Color(0xfff1f4f1),
+      Color(0xffd7ecd2),
+      Color(0xff9cd394),
+      Color(0xff62b75b),
+      Color(0xff34923c),
+      Color(0xff196728),
     ];
     return Row(
       children: [
@@ -976,6 +1203,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
   String _error = '';
   Map<String, dynamic>? _data;
   bool _initialFetched = false;
+  final Map<String, Map<String, dynamic>> _responseCache = <String, Map<String, dynamic>>{};
 
   @override
   void initState() {
@@ -1122,6 +1350,37 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
     return '';
   }
 
+  void _applyResponseData(Map<String, dynamic> rawRes) {
+    final copy = Map<String, dynamic>.from(rawRes);
+    final hasFarms = copy['hasFarms'] == true;
+    final useFarms = _metric == 'farms' && hasFarms;
+    final items = (copy['items'] as List? ?? const [])
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+    items.sort((a, b) {
+      final va = useFarms
+          ? ((a['farms'] as num?)?.toDouble() ?? 0.0)
+          : ((a['areaHa'] as num?)?.toDouble() ?? 0.0);
+      final vb = useFarms
+          ? ((b['farms'] as num?)?.toDouble() ?? 0.0)
+          : ((b['areaHa'] as num?)?.toDouble() ?? 0.0);
+      return vb.compareTo(va);
+    });
+    copy['items'] = items;
+    copy['metric'] = _metric;
+    final stillValidSelected = _selectedRegion != null &&
+        items.any((it) => (it['regionKey'] ?? '').toString() == _selectedRegion);
+    setState(() {
+      _data = copy;
+      _selectedRegion = stillValidSelected
+          ? _selectedRegion
+          : (items.isNotEmpty ? (items.first['regionKey'] ?? '').toString() : null);
+      _showAllRows = false;
+      _error = '';
+    });
+  }
+
   Future<void> _fetchData({bool forceRefresh = false}) async {
     final crop = _cropCtrl.text.trim();
     if (crop.isEmpty) {
@@ -1129,30 +1388,50 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
       return;
     }
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() {
-      _loading = true;
-      _error = '';
-    });
-    try {
-      if (_level == 'emd') {
-        if (_sidoFilter.isEmpty || _sidoFilter == '전체' || !kSidoToCodeMap.containsKey(_sidoFilter)) {
-          _sidoFilter = _pickDefaultSidoForEmd();
-        }
-        await _ensureEmdMapLoaded(_sidoFilter);
-        if (_sigunguFilter.isEmpty) {
-          _sigunguFilter = _pickDefaultSigunguForEmd(_sidoFilter);
-        }
-        if (_sidoFilter == '세종특별자치시' && _sigunguFilter.isEmpty) {
-          _sigunguFilter = '세종특별자치시';
-        }
-        if (_sigunguFilter.isEmpty) {
-          if (mounted) {
-            setState(() => _error = '읍·면·동 조회 시 시군구를 먼저 선택해 주세요.');
-          }
-          return;
-        }
-      }
 
+    if (_level == 'emd') {
+      if (_sidoFilter.isEmpty || _sidoFilter == '전체' || !kSidoToCodeMap.containsKey(_sidoFilter)) {
+        _sidoFilter = _pickDefaultSidoForEmd();
+      }
+      await _ensureEmdMapLoaded(_sidoFilter);
+      if (_sigunguFilter.isEmpty) {
+        _sigunguFilter = _pickDefaultSigunguForEmd(_sidoFilter);
+      }
+      if (_sidoFilter == '세종특별자치시' && _sigunguFilter.isEmpty) {
+        _sigunguFilter = '세종특별자치시';
+      }
+      if (_sigunguFilter.isEmpty) {
+        if (mounted) {
+          setState(() => _error = '읍·면·동 조회 시 시군구를 먼저 선택해 주세요.');
+        }
+        return;
+      }
+    }
+
+    final cacheKey = [
+      crop,
+      _level,
+      _facility,
+      _level == 'sido' ? '' : _sidoFilter,
+      _level == 'emd' ? _sigunguFilter : '',
+    ].join('|');
+
+    if (forceRefresh) {
+      _responseCache.remove(cacheKey);
+    } else if (_responseCache.containsKey(cacheKey)) {
+      if (mounted) {
+        _applyResponseData(_responseCache[cacheKey]!);
+      }
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = '';
+      });
+    }
+    try {
       final params = <String, dynamic>{
         'cropItem': crop,
         'level': _level,
@@ -1164,16 +1443,14 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
       };
       final res = await widget.client.call('farmfinder.productionMap', params: params);
       if (!mounted) return;
-      final items = (res['items'] as List? ?? const []).whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
-      final stillValidSelected = _selectedRegion != null &&
-          items.any((it) => (it['regionKey'] ?? '').toString() == _selectedRegion);
-      setState(() {
-        _data = res;
-        _selectedRegion = stillValidSelected
-            ? _selectedRegion
-            : (items.isNotEmpty ? (items.first['regionKey'] ?? '').toString() : null);
-        _showAllRows = false;
-      });
+      final items = (res['items'] as List? ?? const []).whereType<Map>().toList();
+      if (items.isNotEmpty) {
+        if (_responseCache.length >= 60) {
+          _responseCache.remove(_responseCache.keys.first);
+        }
+        _responseCache[cacheKey] = Map<String, dynamic>.from(res);
+      }
+      _applyResponseData(res);
     } on PlatformAuthFailure catch (e) {
       if (const {'AUTH_REQUIRED', 'SESSION_EXPIRED', 'ACCESS_DENIED', 'IDENTITY_CHANGED'}.contains(e.code)) {
         await widget.onAuthError(e);
@@ -1215,6 +1492,30 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
       _selectedRegion = null;
     });
     _fetchData();
+  }
+
+  void _returnToNational() {
+    setState(() {
+      _level = 'sido';
+      _sidoFilter = '전체';
+      _sigunguFilter = '';
+      _selectedRegion = null;
+    });
+    _fetchData();
+  }
+
+  void _stepUpLevel() {
+    if (_level == 'emd') {
+      if (_sidoFilter == '세종특별자치시' || _sidoFilter.isEmpty || _sidoFilter == '전체') {
+        _returnToNational();
+      } else {
+        _drilldownToSigungu(_sidoFilter);
+      }
+      return;
+    }
+    if (_level == 'sigungu') {
+      _returnToNational();
+    }
   }
 
   @override
@@ -1340,36 +1641,41 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final preset in cropPresets)
-                    ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      backgroundColor: _cropCtrl.text.trim() == preset ? kHangyeolTint : Colors.white,
-                      side: BorderSide(
-                        color: _cropCtrl.text.trim() == preset ? kHangyeolPrimary : kHangyeolChipBorder,
-                      ),
-                      label: Text(
-                        preset,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: _cropCtrl.text.trim() == preset ? FontWeight.w700 : FontWeight.w500,
-                          color: _cropCtrl.text.trim() == preset ? kHangyeolPrimary : kHangyeolInk,
+              const SizedBox(height: 6),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final preset in cropPresets)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          backgroundColor: _cropCtrl.text.trim() == preset ? kHangyeolTint : Colors.white,
+                          side: BorderSide(
+                            color: _cropCtrl.text.trim() == preset ? kHangyeolPrimary : kHangyeolChipBorder,
+                          ),
+                          label: Text(
+                            preset,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: _cropCtrl.text.trim() == preset ? FontWeight.w700 : FontWeight.w500,
+                              color: _cropCtrl.text.trim() == preset ? kHangyeolPrimary : kHangyeolInk,
+                            ),
+                          ),
+                          onPressed: _loading
+                              ? null
+                              : () {
+                                  _cropCtrl.text = preset;
+                                  _fetchData();
+                                },
                         ),
                       ),
-                      onPressed: _loading
-                          ? null
-                          : () {
-                              _cropCtrl.text = preset;
-                              _fetchData();
-                            },
-                    ),
-                ],
+                  ],
+                ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
@@ -1410,7 +1716,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                   ),
                   hangyeolChoicePill(
                     key: const Key('map-level-emd'),
-                    label: '읍면동별 (총조사)',
+                    label: '읍면동별 (농업ON)',
                     selected: _level == 'emd',
                     onSelected: _loading
                         ? null
@@ -1734,21 +2040,13 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
               ),
               if (_level == 'emd' && _sidoFilter.isNotEmpty && _sidoFilter != '전체')
                 TextButton.icon(
-                  onPressed: _loading ? null : () => _drilldownToSigungu(_sidoFilter),
+                  onPressed: _loading ? null : _stepUpLevel,
                   icon: const Icon(Icons.arrow_back, size: 16),
-                  label: const Text('시군구로'),
+                  label: Text(_sidoFilter == '세종특별자치시' ? '전국' : '시군구로'),
                 )
-              else if (_level == 'sigungu' && _sidoFilter != '전체')
+              else if (_level == 'sigungu')
                 TextButton.icon(
-                  onPressed: _loading
-                      ? null
-                      : () {
-                          setState(() {
-                            _sidoFilter = '전체';
-                            _selectedRegion = null;
-                          });
-                          _fetchData();
-                        },
+                  onPressed: _loading ? null : _returnToNational,
                   icon: const Icon(Icons.zoom_out_map, size: 16),
                   label: const Text('전국'),
                 ),
@@ -1763,17 +2061,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
               runSpacing: 2,
               children: [
                 InkWell(
-                  onTap: _loading
-                      ? null
-                      : () {
-                          setState(() {
-                            _level = 'sido';
-                            _sidoFilter = '전체';
-                            _sigunguFilter = '';
-                            _selectedRegion = null;
-                          });
-                          _fetchData();
-                        },
+                  onTap: _loading ? null : _returnToNational,
                   child: const Text(
                     '전국',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolPrimary),
@@ -1816,11 +2104,36 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
             focusSido: _level != 'sido' && _sidoFilter != '전체' ? _sidoFilter : null,
             focusSigungu: _level == 'emd' && _sigunguFilter.isNotEmpty ? _sigunguFilter : null,
             unitLabel: unitLabel,
+            metricTitle: useFarms ? '농가수(가구)' : '재배면적(ha)',
             metricDecimals: decimals,
+            canZoomOutLevel: _level != 'sido',
+            upLevelLabel: _level == 'emd' && _sidoFilter.isNotEmpty && _sidoFilter != '전체' && _sidoFilter != '세종특별자치시'
+                ? _shortSidoLabel(_sidoFilter)
+                : null,
+            onZoomOutLevel: _loading ? null : _stepUpLevel,
+            onResetToNational: _loading ? null : _returnToNational,
             height: 390,
             onSelectRegion: (feat) {
               if (feat == null) {
                 setState(() => _selectedRegion = null);
+                return;
+              }
+              if (_loading) return;
+              if (_level == 'sido') {
+                if (feat.sido == '세종특별자치시') {
+                  _drilldownToEmd('세종특별자치시', '세종특별자치시');
+                } else if (feat.sido.isNotEmpty) {
+                  _drilldownToSigungu(feat.sido);
+                }
+                return;
+              }
+              if (_level == 'sigungu') {
+                final targetSigungu = feat.sido == '세종특별자치시'
+                    ? '세종특별자치시'
+                    : (feat.name.isNotEmpty ? feat.name : feat.sigungu);
+                if (feat.sido.isNotEmpty && targetSigungu.isNotEmpty) {
+                  _drilldownToEmd(feat.sido, targetSigungu);
+                }
                 return;
               }
               final key = _resolveFeatureRegionKey(feat, valuesByRegion);
@@ -1944,6 +2257,16 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                 ? ((items.first['farms'] as num?)?.toDouble() ?? 1.0)
                 : ((items.first['areaHa'] as num?)?.toDouble() ?? 1.0),
           );
+    final totalNum = useFarms
+        ? ((_data?['totalFarms'] as num?)?.toDouble() ?? 0.0)
+        : ((_data?['totalAreaHa'] as num?)?.toDouble() ?? 0.0);
+    final prevTotalNum = useFarms
+        ? ((_data?['prevTotalFarms'] as num?)?.toDouble() ?? 0.0)
+        : ((_data?['prevTotalAreaHa'] as num?)?.toDouble() ?? 0.0);
+    final totalYoyPct = prevTotalNum > 0 ? ((totalNum - prevTotalNum) / prevTotalNum) * 100.0 : null;
+    final yearStr = (_data?['year'] ?? '').toString();
+    final cropTitle = (_data?['cropItem'] ?? _cropCtrl.text.trim()).toString();
+    final metricHeader = useFarms ? '농가수(가구)' : '재배면적(ha)';
     final visibleItems = _showAllRows ? items : items.take(15).toList();
     final sources = (_data?['sources'] as List? ?? const [])
         .whereType<Map>()
@@ -1964,7 +2287,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
             children: [
               Expanded(
                 child: Text(
-                  '주산지 순위 (${items.length}곳)',
+                  '${yearStr.isNotEmpty ? '$yearStr년 ' : ''}$cropTitle 지역별 현황 (${items.length}곳)',
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: kHangyeolInk),
                 ),
               ),
@@ -1975,6 +2298,64 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                 ),
             ],
           ),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: const BoxDecoration(
+              color: Color(0xff14592c),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(8)),
+            ),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    '지역별',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
+                  ),
+                ),
+                Text(
+                  metricHeader,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
+                ),
+              ],
+            ),
+          ),
+          if (items.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xfff4f8f5),
+                border: Border(
+                  left: BorderSide(color: kHangyeolDivider),
+                  right: BorderSide(color: kHangyeolDivider),
+                  bottom: BorderSide(color: kHangyeolBorder),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Text(
+                    '총계',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: kHangyeolInk),
+                  ),
+                  if (totalYoyPct != null) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      '${totalYoyPct >= 0 ? '▲' : '▼'}${totalYoyPct.abs().toStringAsFixed(1)}%',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: totalYoyPct >= 0 ? const Color(0xff196728) : const Color(0xffb53838),
+                      ),
+                    ),
+                  ],
+                  const Spacer(),
+                  Text(
+                    '${_formatNumber(totalNum, decimals: decimals)} $unitLabel',
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: kHangyeolInk),
+                  ),
+                ],
+              ),
+            ),
           const SizedBox(height: 6),
           if (items.isEmpty)
             Padding(
@@ -2042,12 +2423,12 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
       borderRadius: BorderRadius.circular(8),
       onTap: () => setState(() => _selectedRegion = regionKey),
       child: Container(
-        margin: const EdgeInsets.only(bottom: 6),
+        margin: const EdgeInsets.only(bottom: 5),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
         decoration: BoxDecoration(
-          color: selected ? kHangyeolTint : kHangyeolCanvas,
+          color: selected ? const Color(0xffeef6ef) : Colors.white,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: selected ? kHangyeolPrimary : kHangyeolDivider),
+          border: Border.all(color: selected ? const Color(0xff196728) : kHangyeolDivider),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2055,13 +2436,13 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
             Row(
               children: [
                 SizedBox(
-                  width: 24,
+                  width: 22,
                   child: Text(
                     '$rank',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: rank <= 3 ? kHangyeolPrimary : kHangyeolSubtle,
+                      color: rank <= 3 ? const Color(0xff196728) : kHangyeolSubtle,
                     ),
                   ),
                 ),
@@ -2085,17 +2466,17 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
             ),
             const SizedBox(height: 5),
             ClipRRect(
-              borderRadius: BorderRadius.circular(3),
+              borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
                 value: ratio,
-                minHeight: 5,
-                backgroundColor: kHangyeolSurface,
+                minHeight: 7,
+                backgroundColor: const Color(0xfff1f4f1),
                 valueColor: AlwaysStoppedAnimation<Color>(
-                  rank <= 3 ? kHangyeolPrimary : const Color(0xff5eb385),
+                  rank <= 3 ? const Color(0xff2c8c38) : const Color(0xff74c06d),
                 ),
               ),
             ),
-            const SizedBox(height: 5),
+            const SizedBox(height: 4),
             Row(
               children: [
                 Expanded(
@@ -2109,7 +2490,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                             text: ' · ${yoyPct >= 0 ? '▲' : '▼'}${yoyPct.abs().toStringAsFixed(1)}%',
                             style: TextStyle(
                               fontWeight: FontWeight.w700,
-                              color: yoyPct >= 0 ? const Color(0xff1e7b47) : const Color(0xffb53838),
+                              color: yoyPct >= 0 ? const Color(0xff196728) : const Color(0xffb53838),
                             ),
                           ),
                       ],

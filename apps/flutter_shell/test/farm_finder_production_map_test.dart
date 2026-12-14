@@ -369,8 +369,42 @@ void main() {
     expect(emdCall.params?['sigunguFilter'], '신안군');
     expect(find.byKey(const Key('map-breadcrumb')), findsOneWidget);
     expect(find.byKey(const Key('map-sigungu-filter')), findsOneWidget);
-    expect(find.text('지도읍'), findsOneWidget);
+    expect(find.byKey(const Key('map-floating-tooltip')), findsOneWidget);
+    expect(find.byKey(const Key('map-canvas-national-btn')), findsOneWidget);
+    expect(find.byKey(const Key('map-canvas-up-btn')), findsOneWidget);
+    expect(find.text('지도읍'), findsWidgets);
     expect(find.text('임자면'), findsOneWidget);
+
+    // Zoom-out button (-) at 1.0x steps up one level: emd -> sigungu -> sido (served from in-memory cache with 0 extra network calls)
+    final callsBeforeZoomOut = client.calls.where((c) => c.action == 'farmfinder.productionMap').length;
+    await tester.ensureVisible(find.byKey(const Key('map-zoom-out-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('map-zoom-out-btn')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<KoreaChoroplethMap>(find.byType(KoreaChoroplethMap)).dataset!.level, 'sigungu');
+    expect(tester.widget<KoreaChoroplethMap>(find.byType(KoreaChoroplethMap)).focusSido, '전라남도');
+    expect(client.calls.where((c) => c.action == 'farmfinder.productionMap').length, callsBeforeZoomOut);
+
+    await tester.tap(find.byKey(const Key('map-zoom-out-btn')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<KoreaChoroplethMap>(find.byType(KoreaChoroplethMap)).dataset!.level, 'sido');
+    expect(client.calls.where((c) => c.action == 'farmfinder.productionMap').length, callsBeforeZoomOut);
+
+    // Direct map polygon selection (onSelectRegion) immediately drills down sido -> sigungu -> emd (from cache, 0 extra calls)
+    final sidoMapWidget = tester.widget<KoreaChoroplethMap>(find.byType(KoreaChoroplethMap));
+    final jeonnamFeat = sidoMapWidget.dataset!.features.firstWhere((f) => f.sido == '전라남도');
+    sidoMapWidget.onSelectRegion!(jeonnamFeat);
+    await tester.pumpAndSettle();
+    expect(tester.widget<KoreaChoroplethMap>(find.byType(KoreaChoroplethMap)).dataset!.level, 'sigungu');
+    expect(tester.widget<KoreaChoroplethMap>(find.byType(KoreaChoroplethMap)).focusSido, '전라남도');
+
+    final sigunguMapWidget = tester.widget<KoreaChoroplethMap>(find.byType(KoreaChoroplethMap));
+    final sinanFeat = sigunguMapWidget.dataset!.features.firstWhere((f) => f.sido == '전라남도' && f.name == '신안군');
+    sigunguMapWidget.onSelectRegion!(sinanFeat);
+    await tester.pumpAndSettle();
+    expect(tester.widget<KoreaChoroplethMap>(find.byType(KoreaChoroplethMap)).dataset!.level, 'emd');
+    expect(tester.widget<KoreaChoroplethMap>(find.byType(KoreaChoroplethMap)).focusSigungu, '신안군');
+    expect(client.calls.where((c) => c.action == 'farmfinder.productionMap').length, callsBeforeZoomOut);
 
     // Transfer rank #1 (전라남도 신안군 지도읍) to Stage 1
     await tester.ensureVisible(find.byKey(const Key('map-row-transfer-1')));
