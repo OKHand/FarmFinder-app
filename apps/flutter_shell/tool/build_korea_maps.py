@@ -13,6 +13,10 @@ MUNICIPALITIES_URL = (
     "https://raw.githubusercontent.com/southkorea/southkorea-maps/master/"
     "kostat/2018/json/skorea-municipalities-2018-geo.json"
 )
+SUBMUNICIPALITIES_URL = (
+    "https://raw.githubusercontent.com/southkorea/southkorea-maps/master/"
+    "kostat/2018/json/skorea-submunicipalities-2018-geo.json"
+)
 
 SIDO_RENAME_BY_CODE = {
     "11": "서울특별시",
@@ -33,6 +37,8 @@ SIDO_RENAME_BY_CODE = {
     "38": "경상남도",
     "39": "제주특별자치도",
 }
+
+SIDO_TO_CODE = {v: k for k, v in SIDO_RENAME_BY_CODE.items()}
 
 MULTI_GU_CITIES = (
     "수원시",
@@ -251,7 +257,11 @@ def build_dataset(raw_geojson, level, tol, min_span):
             if code == "23030":
                 raw_name = "미추홀구"
             name, parent_city = split_city_gu(raw_name)
-            full_name = sido if name == sido else f"{sido} {name}".strip()
+            if code == "29010":
+                name = "세종시"
+                full_name = "세종특별자치시"
+            else:
+                full_name = sido if name == sido else f"{sido} {name}".strip()
             label_pos = ring_centroid(largest)
 
         features_out.append(
@@ -279,10 +289,94 @@ def build_dataset(raw_geojson, level, tol, min_span):
     }
 
 
+def build_emd_by_sido(emd_raw, sigungu_features, tol=0.0018, min_span=0.008):
+    sig_by_code = {f["code"]: f for f in sigungu_features}
+    buckets = {}
+
+    for feat in emd_raw.get("features", []):
+        props = feat.get("properties", {})
+        code = str(props.get("code", "")).strip()
+        raw_name = str(props.get("name", "")).strip()
+        if not code or not raw_name:
+            continue
+
+        rings, largest = process_rings(feat.get("geometry", {}), tol, min_span)
+        if not rings or not largest:
+            continue
+
+        c5 = code[:5]
+        parent = sig_by_code.get(c5)
+        if not parent:
+            continue
+        sido = parent["sido"]
+        sido_code = SIDO_TO_CODE.get(sido, c5[:2])
+        sigungu = "세종특별자치시" if sido == "세종특별자치시" else parent["name"]
+        parent_city = parent.get("parentCity", "")
+
+        emd_name = raw_name.strip()
+        if c5 == "37310" and emd_name == "고로면":
+            emd_name = "삼국유사면"
+
+        full_name = (
+            f"{sido} {emd_name}"
+            if sigungu == sido
+            else f"{sido} {sigungu} {emd_name}"
+        )
+        label_pos = ring_centroid(largest)
+
+        if sido_code not in buckets:
+            buckets[sido_code] = {
+                "sido": sido,
+                "min_lon": 999.0,
+                "min_lat": 999.0,
+                "max_lon": -999.0,
+                "max_lat": -999.0,
+                "features": [],
+            }
+        b = buckets[sido_code]
+        for r in rings:
+            rmin_x, rmin_y, rmax_x, rmax_y = ring_bbox(r)
+            b["min_lon"] = min(b["min_lon"], rmin_x)
+            b["min_lat"] = min(b["min_lat"], rmin_y)
+            b["max_lon"] = max(b["max_lon"], rmax_x)
+            b["max_lat"] = max(b["max_lat"], rmax_y)
+
+        b["features"].append(
+            {
+                "code": code,
+                "sido": sido,
+                "sigungu": sigungu,
+                "name": emd_name,
+                "parentCity": parent_city,
+                "fullName": full_name,
+                "labelPos": label_pos,
+                "rings": rings,
+            }
+        )
+
+    out = {}
+    for sido_code, b in buckets.items():
+        b["features"].sort(key=lambda f: f["code"])
+        out[sido_code] = {
+            "level": "emd",
+            "sido": b["sido"],
+            "bbox": [
+                round(b["min_lon"], 3),
+                round(b["min_lat"], 3),
+                round(b["max_lon"], 3),
+                round(b["max_lat"], 3),
+            ],
+            "features": b["features"],
+        }
+    return out
+
+
 def main():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     out_dir = os.path.normpath(os.path.join(script_dir, "..", "assets", "maps"))
+    emd_dir = os.path.join(out_dir, "emd")
     os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(emd_dir, exist_ok=True)
 
     print("Downloading provinces GeoJSON...")
     prov_raw = fetch_json(PROVINCES_URL)
@@ -304,6 +398,26 @@ def main():
     print(
         f"Wrote {sigungu_path}: {os.path.getsize(sigungu_path):,} bytes, "
         f"{len(sigungu_data['features'])} features"
+    )
+
+    print("Downloading submunicipalities (읍·면·동) GeoJSON...")
+    emd_raw = fetch_json(SUBMUNICIPALITIES_URL)
+    emd_buckets = build_emd_by_sido(
+        emd_raw, sigungu_data["features"], tol=0.0018, min_span=0.008
+    )
+    total_emd_bytes = 0
+    total_emd_features = 0
+    for sido_code in sorted(emd_buckets.keys()):
+        ds = emd_buckets[sido_code]
+        p = os.path.join(emd_dir, f"{sido_code}.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(ds, f, ensure_ascii=False, separators=(",", ":"))
+        sz = os.path.getsize(p)
+        total_emd_bytes += sz
+        total_emd_features += len(ds["features"])
+    print(
+        f"Wrote {len(emd_buckets)} emd files under {emd_dir}: "
+        f"{total_emd_bytes:,} bytes total, {total_emd_features} features"
     )
 
 

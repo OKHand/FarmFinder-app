@@ -48,6 +48,26 @@ const List<String> kSidoFilterOptions = <String>[
   '제주특별자치도',
 ];
 
+const Map<String, String> kSidoToCodeMap = <String, String>{
+  '서울특별시': '11',
+  '부산광역시': '21',
+  '대구광역시': '22',
+  '인천광역시': '23',
+  '광주광역시': '24',
+  '대전광역시': '25',
+  '울산광역시': '26',
+  '세종특별자치시': '29',
+  '경기도': '31',
+  '강원특별자치도': '32',
+  '충청북도': '33',
+  '충청남도': '34',
+  '전북특별자치도': '35',
+  '전라남도': '36',
+  '경상북도': '37',
+  '경상남도': '38',
+  '제주특별자치도': '39',
+};
+
 String _shortSidoLabel(String sido) {
   switch (sido) {
     case '서울특별시':
@@ -111,6 +131,7 @@ class KoreaMapFeature {
   KoreaMapFeature({
     required this.code,
     required this.sido,
+    this.sigungu = '',
     required this.name,
     required this.parentCity,
     required this.fullName,
@@ -136,15 +157,17 @@ class KoreaMapFeature {
       if (pts.length >= 3) parsedRings.add(pts);
     }
     final sido = (json['sido'] ?? '').toString().trim();
+    final sigungu = (json['sigungu'] ?? '').toString().trim();
     var name = (json['name'] ?? '').toString().trim();
     var fullName = (json['fullName'] ?? '').toString().trim();
-    if (sido == '세종특별자치시') {
+    if (sido == '세종특별자치시' && sigungu.isEmpty) {
       name = '세종시';
       fullName = '세종특별자치시';
     }
     return KoreaMapFeature(
       code: (json['code'] ?? '').toString(),
       sido: sido,
+      sigungu: sigungu,
       name: name,
       parentCity: (json['parentCity'] ?? '').toString().trim(),
       fullName: fullName,
@@ -155,6 +178,7 @@ class KoreaMapFeature {
 
   final String code;
   final String sido;
+  final String sigungu;
   final String name;
   final String parentCity;
   final String fullName;
@@ -275,6 +299,7 @@ class _GeoProjection {
     required KoreaMapDataset dataset,
     required Size size,
     String? focusSido,
+    String? focusSigungu,
     double padding = 14,
   }) {
     var minLon = dataset.bbox[0];
@@ -282,8 +307,15 @@ class _GeoProjection {
     var maxLon = dataset.bbox[2];
     var maxLat = dataset.bbox[3];
 
-    if (focusSido != null && focusSido.isNotEmpty && focusSido != '전체') {
-      final matching = dataset.features.where((f) => f.sido == focusSido).toList();
+    final hasSidoFocus = focusSido != null && focusSido.isNotEmpty && focusSido != '전체';
+    final hasSigunguFocus = dataset.level == 'emd' && focusSigungu != null && focusSigungu.isNotEmpty;
+
+    if (hasSidoFocus || hasSigunguFocus) {
+      final matching = dataset.features.where((f) {
+        if (hasSidoFocus && f.sido != focusSido) return false;
+        if (hasSigunguFocus && !_matchesFocusSigungu(f, focusSigungu)) return false;
+        return true;
+      }).toList();
       if (matching.isNotEmpty) {
         var fMinLon = double.infinity;
         var fMinLat = double.infinity;
@@ -297,8 +329,8 @@ class _GeoProjection {
           if (b.bottom > fMaxLat) fMaxLat = b.bottom;
         }
         if (fMinLon.isFinite && fMaxLon > fMinLon && fMaxLat > fMinLat) {
-          final lonPad = math.max(0.06, (fMaxLon - fMinLon) * 0.08);
-          final latPad = math.max(0.05, (fMaxLat - fMinLat) * 0.08);
+          final lonPad = math.max(hasSigunguFocus ? 0.012 : 0.06, (fMaxLon - fMinLon) * 0.08);
+          final latPad = math.max(hasSigunguFocus ? 0.010 : 0.05, (fMaxLat - fMinLat) * 0.08);
           minLon = fMinLon - lonPad;
           maxLon = fMaxLon + lonPad;
           minLat = fMinLat - latPad;
@@ -376,6 +408,7 @@ class KoreaChoroplethMap extends StatefulWidget {
     required this.valuesByRegion,
     this.selectedRegion,
     this.focusSido,
+    this.focusSigungu,
     this.unitLabel = 'ha',
     this.metricDecimals = 0,
     this.onSelectRegion,
@@ -386,6 +419,7 @@ class KoreaChoroplethMap extends StatefulWidget {
   final Map<String, double> valuesByRegion;
   final String? selectedRegion;
   final String? focusSido;
+  final String? focusSigungu;
   final String unitLabel;
   final int metricDecimals;
   final ValueChanged<KoreaMapFeature?>? onSelectRegion;
@@ -402,7 +436,9 @@ class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
   @override
   void didUpdateWidget(covariant KoreaChoroplethMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.dataset?.level != widget.dataset?.level || oldWidget.focusSido != widget.focusSido) {
+    if (oldWidget.dataset?.level != widget.dataset?.level ||
+        oldWidget.focusSido != widget.focusSido ||
+        oldWidget.focusSigungu != widget.focusSigungu) {
       _transformCtrl.value = Matrix4.identity();
     }
   }
@@ -416,14 +452,25 @@ class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
   KoreaMapFeature? _hitTest(Offset localPos, Size size) {
     final ds = widget.dataset;
     if (ds == null) return null;
-    final proj = _GeoProjection.fit(dataset: ds, size: size, focusSido: widget.focusSido);
+    final proj = _GeoProjection.fit(
+      dataset: ds,
+      size: size,
+      focusSido: widget.focusSido,
+      focusSigungu: widget.focusSigungu,
+    );
     final geo = proj.unproject(localPos);
+    final hasFocusSido = widget.focusSido != null &&
+        widget.focusSido!.isNotEmpty &&
+        widget.focusSido != '전체';
+    final hasFocusSigungu = ds.level == 'emd' &&
+        widget.focusSigungu != null &&
+        widget.focusSigungu!.isNotEmpty;
     final hits = <KoreaMapFeature>[];
     for (final feat in ds.features) {
-      if (widget.focusSido != null &&
-          widget.focusSido!.isNotEmpty &&
-          widget.focusSido != '전체' &&
-          feat.sido != widget.focusSido) {
+      if (hasFocusSido && feat.sido != widget.focusSido) {
+        continue;
+      }
+      if (hasFocusSigungu && !_matchesFocusSigungu(feat, widget.focusSigungu)) {
         continue;
       }
       if (feat.containsLonLat(geo.dx, geo.dy)) {
@@ -501,6 +548,7 @@ class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
                                     selectedRegion: widget.selectedRegion,
                                     hoveredRegion: _hoveredRegion,
                                     focusSido: widget.focusSido,
+                                    focusSigungu: widget.focusSigungu,
                                   ),
                                 ),
                               ),
@@ -559,16 +607,86 @@ class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
   }
 }
 
+bool _matchesFocusSigungu(KoreaMapFeature feat, String? focusSigungu) {
+  if (focusSigungu == null || focusSigungu.isEmpty) return true;
+  if (feat.sigungu == focusSigungu) return true;
+  if (feat.parentCity.isNotEmpty && feat.parentCity == focusSigungu) return true;
+  if ((focusSigungu == '세종특별자치시' || focusSigungu == '세종시') && feat.sido == '세종특별자치시') {
+    return true;
+  }
+  return _normalizeRegionMatchKey(feat.sigungu) == _normalizeRegionMatchKey(focusSigungu);
+}
+
+String _normalizeRegionMatchKey(String raw) {
+  return raw.replaceAll(RegExp(r'[\s·・.]'), '').trim();
+}
+
+String _resolveFeatureRegionKey(KoreaMapFeature feat, Map<String, double> valuesByRegion) {
+  if (valuesByRegion.containsKey(feat.fullName)) return feat.fullName;
+  if (feat.parentCity.isNotEmpty) {
+    final parentKey = feat.sigungu.isNotEmpty
+        ? '${feat.sido} ${feat.parentCity} ${feat.name}'
+        : '${feat.sido} ${feat.parentCity}';
+    if (valuesByRegion.containsKey(parentKey)) return parentKey;
+  }
+  if (feat.fullName.contains('삼국유사면')) {
+    final alt = feat.fullName.replaceAll('삼국유사면', '고로면');
+    if (valuesByRegion.containsKey(alt)) return alt;
+  } else if (feat.fullName.contains('고로면')) {
+    final alt = feat.fullName.replaceAll('고로면', '삼국유사면');
+    if (valuesByRegion.containsKey(alt)) return alt;
+  }
+  if (feat.sigungu.isNotEmpty && valuesByRegion.isNotEmpty) {
+    final targetNorm = _normalizeRegionMatchKey(feat.fullName);
+    final sejongNorm = feat.sido == '세종특별자치시' ? _normalizeRegionMatchKey('${feat.sido} ${feat.name}') : '';
+    final parentNorm = feat.parentCity.isNotEmpty
+        ? _normalizeRegionMatchKey('${feat.sido} ${feat.parentCity} ${feat.name}')
+        : '';
+    for (final k in valuesByRegion.keys) {
+      final kn = _normalizeRegionMatchKey(k);
+      if (kn == targetNorm ||
+          (sejongNorm.isNotEmpty && kn == sejongNorm) ||
+          (parentNorm.isNotEmpty && kn == parentNorm)) {
+        return k;
+      }
+    }
+  }
+  return feat.fullName;
+}
+
 double _lookupFeatureValue(KoreaMapFeature feat, Map<String, double> valuesByRegion) {
-  return valuesByRegion[feat.fullName] ??
-      (feat.parentCity.isNotEmpty ? valuesByRegion['${feat.sido} ${feat.parentCity}'] : null) ??
-      0.0;
+  return valuesByRegion[_resolveFeatureRegionKey(feat, valuesByRegion)] ?? 0.0;
 }
 
 bool _matchesSelectedRegion(KoreaMapFeature feat, String? selectedRegion) {
   if (selectedRegion == null || selectedRegion.isEmpty) return false;
   if (feat.fullName == selectedRegion) return true;
-  if (feat.parentCity.isNotEmpty && '${feat.sido} ${feat.parentCity}' == selectedRegion) return true;
+  if (feat.parentCity.isNotEmpty) {
+    final parentKey = feat.sigungu.isNotEmpty
+        ? '${feat.sido} ${feat.parentCity} ${feat.name}'
+        : '${feat.sido} ${feat.parentCity}';
+    if (parentKey == selectedRegion) return true;
+  }
+  if (feat.fullName.contains('삼국유사면') &&
+      feat.fullName.replaceAll('삼국유사면', '고로면') == selectedRegion) {
+    return true;
+  }
+  if (feat.fullName.contains('고로면') &&
+      feat.fullName.replaceAll('고로면', '삼국유사면') == selectedRegion) {
+    return true;
+  }
+  if (feat.sigungu.isNotEmpty) {
+    final selNorm = _normalizeRegionMatchKey(selectedRegion);
+    if (_normalizeRegionMatchKey(feat.fullName) == selNorm) return true;
+    if (feat.sido == '세종특별자치시' &&
+        _normalizeRegionMatchKey('${feat.sido} ${feat.name}') == selNorm) {
+      return true;
+    }
+    if (feat.parentCity.isNotEmpty &&
+        _normalizeRegionMatchKey('${feat.sido} ${feat.parentCity} ${feat.name}') == selNorm) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -580,6 +698,7 @@ class _KoreaMapPainter extends CustomPainter {
     required this.selectedRegion,
     required this.hoveredRegion,
     required this.focusSido,
+    required this.focusSigungu,
   });
 
   final KoreaMapDataset dataset;
@@ -588,12 +707,19 @@ class _KoreaMapPainter extends CustomPainter {
   final String? selectedRegion;
   final String? hoveredRegion;
   final String? focusSido;
+  final String? focusSigungu;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.clipRect(Offset.zero & size);
-    final proj = _GeoProjection.fit(dataset: dataset, size: size, focusSido: focusSido);
+    final proj = _GeoProjection.fit(
+      dataset: dataset,
+      size: size,
+      focusSido: focusSido,
+      focusSigungu: focusSigungu,
+    );
     final hasFocus = focusSido != null && focusSido!.isNotEmpty && focusSido != '전체';
+    final isEmdFocused = dataset.level == 'emd' && focusSigungu != null && focusSigungu!.isNotEmpty;
 
     final fillPaint = Paint()..style = PaintingStyle.fill;
     final strokePaint = Paint()
@@ -605,6 +731,9 @@ class _KoreaMapPainter extends CustomPainter {
 
     // 1) Base polygons pass
     for (final feat in dataset.features) {
+      if (isEmdFocused && ((hasFocus && feat.sido != focusSido) || !_matchesFocusSigungu(feat, focusSigungu))) {
+        continue;
+      }
       final dimmed = hasFocus && feat.sido != focusSido;
       if (_matchesSelectedRegion(feat, selectedRegion)) selectedFeats.add(feat);
       if (feat.fullName == hoveredRegion) hoveredFeat = feat;
@@ -616,7 +745,9 @@ class _KoreaMapPainter extends CustomPainter {
 
       strokePaint
         ..color = dimmed ? const Color(0xffdfe5e1) : Colors.white.withValues(alpha: 0.92)
-        ..strokeWidth = dataset.level == 'sido' ? 1.15 : (hasFocus ? 1.0 : 0.45);
+        ..strokeWidth = dataset.level == 'sido'
+            ? 1.15
+            : (isEmdFocused ? 1.05 : (hasFocus ? 1.0 : 0.45));
 
       for (final ring in feat.rings) {
         final path = _buildPath(ring, proj);
@@ -655,6 +786,9 @@ class _KoreaMapPainter extends CustomPainter {
     final placedRects = <Rect>[];
     final labelCandidates = dataset.features.where((f) {
       if (hasFocus && f.sido != focusSido) return false;
+      if (isEmdFocused) {
+        return _matchesFocusSigungu(f, focusSigungu);
+      }
       if (dataset.level == 'sido') return true;
       final val = _lookupFeatureValue(f, valuesByRegion);
       return hasFocus || _matchesSelectedRegion(f, selectedRegion) || val > 0;
@@ -669,7 +803,9 @@ class _KoreaMapPainter extends CustomPainter {
       return vb.compareTo(va);
     });
 
-    final maxLabels = dataset.level == 'sido' ? 17 : (hasFocus ? 28 : 16);
+    final maxLabels = dataset.level == 'sido'
+        ? 17
+        : (isEmdFocused ? 40 : (hasFocus ? 28 : 16));
     var drawnCount = 0;
 
     for (final feat in labelCandidates) {
@@ -687,7 +823,9 @@ class _KoreaMapPainter extends CustomPainter {
         text: TextSpan(
           text: text,
           style: TextStyle(
-            fontSize: dataset.level == 'sido' ? 10.5 : 9.5,
+            fontSize: dataset.level == 'sido'
+                ? 10.5
+                : (isEmdFocused ? 9.2 : 9.5),
             fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
             color: isSelected
                 ? const Color(0xff9c3d06)
@@ -743,7 +881,8 @@ class _KoreaMapPainter extends CustomPainter {
         oldDelegate.maxValue != maxValue ||
         oldDelegate.selectedRegion != selectedRegion ||
         oldDelegate.hoveredRegion != hoveredRegion ||
-        oldDelegate.focusSido != focusSido;
+        oldDelegate.focusSido != focusSido ||
+        oldDelegate.focusSigungu != focusSigungu;
   }
 }
 
@@ -819,15 +958,18 @@ class FarmFinderProductionMapPanel extends StatefulWidget {
 
 class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPanel> {
   final _cropCtrl = TextEditingController(text: '대파');
-  String _level = 'sido'; // 'sido' | 'sigungu'
+  String _level = 'sido'; // 'sido' | 'sigungu' | 'emd'
   String _facility = 'all'; // 'all' | 'open' | 'greenhouse'
   String _metric = 'area'; // 'area' | 'farms'
   String _sidoFilter = '전체';
+  String _sigunguFilter = '';
   String? _selectedRegion;
   bool _showAllRows = false;
 
   KoreaMapDataset? _sidoMap;
   KoreaMapDataset? _sigunguMap;
+  final Map<String, KoreaMapDataset> _emdMapsBySido = <String, KoreaMapDataset>{};
+  bool _loadingEmdAsset = false;
   String _assetError = '';
 
   bool _loading = false;
@@ -878,6 +1020,108 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
     }
   }
 
+  List<String> get _sidoOptionsNoAll =>
+      kSidoFilterOptions.where((opt) => opt != '전체').toList(growable: false);
+
+  List<String> _sigunguOptionsForSido(String sido) {
+    if (sido.isEmpty || sido == '전체') return const [];
+    if (sido == '세종특별자치시') {
+      return const ['세종특별자치시'];
+    }
+    final seen = <String>{};
+    final sigMap = _sigunguMap;
+    if (sigMap != null) {
+      for (final f in sigMap.features) {
+        if (f.sido == sido && f.name.isNotEmpty) {
+          seen.add(f.name);
+        }
+      }
+    }
+    if (seen.isEmpty) {
+      final emdMap = _emdMapsBySido[sido];
+      if (emdMap != null) {
+        for (final f in emdMap.features) {
+          if (f.sido == sido && f.sigungu.isNotEmpty) {
+            seen.add(f.sigungu);
+          }
+        }
+      }
+    }
+    if (_sigunguFilter.isNotEmpty && _sidoFilter == sido) {
+      seen.add(_sigunguFilter);
+    }
+    final list = seen.toList()..sort();
+    return list;
+  }
+
+  Future<KoreaMapDataset?> _ensureEmdMapLoaded(String sido) async {
+    final existing = _emdMapsBySido[sido];
+    if (existing != null) return existing;
+    final code = kSidoToCodeMap[sido];
+    if (code == null || code.isEmpty) return null;
+    if (mounted) {
+      setState(() => _loadingEmdAsset = true);
+    }
+    try {
+      final ds = await KoreaMapDataset.loadAsset('assets/maps/emd/$code.json');
+      if (mounted) {
+        setState(() {
+          _emdMapsBySido[sido] = ds;
+          _loadingEmdAsset = false;
+        });
+      } else {
+        _emdMapsBySido[sido] = ds;
+      }
+      return ds;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadingEmdAsset = false;
+          _assetError = '읍·면·동 지도 데이터 로드 실패 ($sido): $e';
+        });
+      }
+      return null;
+    }
+  }
+
+  Map<String, dynamic>? _findCurrentSelectedOrFirstItem() {
+    final rawItems = (_data?['items'] as List? ?? const []).whereType<Map>();
+    final items = rawItems.map((m) => Map<String, dynamic>.from(m)).toList();
+    if (items.isEmpty) return null;
+    if (_selectedRegion != null && _selectedRegion!.isNotEmpty) {
+      for (final it in items) {
+        if ((it['regionKey'] ?? '').toString() == _selectedRegion) {
+          return it;
+        }
+      }
+    }
+    return items.first;
+  }
+
+  String _pickDefaultSidoForEmd() {
+    if (_sidoFilter.isNotEmpty && _sidoFilter != '전체' && kSidoToCodeMap.containsKey(_sidoFilter)) {
+      return _sidoFilter;
+    }
+    final ref = _findCurrentSelectedOrFirstItem();
+    final itemSido = (ref?['sido'] ?? '').toString().trim();
+    if (itemSido.isNotEmpty && kSidoToCodeMap.containsKey(itemSido)) {
+      return itemSido;
+    }
+    return '충청북도';
+  }
+
+  String _pickDefaultSigunguForEmd(String sido) {
+    if (sido == '세종특별자치시') return '세종특별자치시';
+    final ref = _findCurrentSelectedOrFirstItem();
+    if (ref != null && (ref['sido'] ?? '').toString().trim() == sido) {
+      final refSigungu = (ref['sigungu'] ?? '').toString().trim();
+      if (refSigungu.isNotEmpty) return refSigungu;
+    }
+    final opts = _sigunguOptionsForSido(sido);
+    if (opts.isNotEmpty) return opts.first;
+    return '';
+  }
+
   Future<void> _fetchData({bool forceRefresh = false}) async {
     final crop = _cropCtrl.text.trim();
     if (crop.isEmpty) {
@@ -890,12 +1134,32 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
       _error = '';
     });
     try {
+      if (_level == 'emd') {
+        if (_sidoFilter.isEmpty || _sidoFilter == '전체' || !kSidoToCodeMap.containsKey(_sidoFilter)) {
+          _sidoFilter = _pickDefaultSidoForEmd();
+        }
+        await _ensureEmdMapLoaded(_sidoFilter);
+        if (_sigunguFilter.isEmpty) {
+          _sigunguFilter = _pickDefaultSigunguForEmd(_sidoFilter);
+        }
+        if (_sidoFilter == '세종특별자치시' && _sigunguFilter.isEmpty) {
+          _sigunguFilter = '세종특별자치시';
+        }
+        if (_sigunguFilter.isEmpty) {
+          if (mounted) {
+            setState(() => _error = '읍·면·동 조회 시 시군구를 먼저 선택해 주세요.');
+          }
+          return;
+        }
+      }
+
       final params = <String, dynamic>{
         'cropItem': crop,
         'level': _level,
         'facility': _facility,
         'metric': _metric,
-        if (_level == 'sigungu' && _sidoFilter != '전체') 'sidoFilter': _sidoFilter,
+        if (_level != 'sido' && _sidoFilter != '전체') 'sidoFilter': _sidoFilter,
+        if (_level == 'emd' && _sigunguFilter.isNotEmpty) 'sigunguFilter': _sigunguFilter,
         if (forceRefresh) 'forceRefresh': true,
       };
       final res = await widget.client.call('farmfinder.productionMap', params: params);
@@ -932,6 +1196,22 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
     setState(() {
       _level = 'sigungu';
       _sidoFilter = sidoName;
+      _sigunguFilter = '';
+      _selectedRegion = null;
+    });
+    _fetchData();
+  }
+
+  void _drilldownToEmd(String sidoName, String sigunguName) {
+    final targetSido = sidoName.trim();
+    final targetSigungu = sigunguName.trim().isNotEmpty
+        ? sigunguName.trim()
+        : (targetSido == '세종특별자치시' ? '세종특별자치시' : '');
+    if (targetSido.isEmpty || targetSigungu.isEmpty) return;
+    setState(() {
+      _level = 'emd';
+      _sidoFilter = targetSido;
+      _sigunguFilter = targetSigungu;
       _selectedRegion = null;
     });
     _fetchData();
@@ -958,7 +1238,9 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
       valuesByRegion[key] = v;
     }
 
-    final activeDataset = _level == 'sigungu' ? _sigunguMap : _sidoMap;
+    final activeDataset = _level == 'emd'
+        ? (_loadingEmdAsset ? null : _emdMapsBySido[_sidoFilter])
+        : (_level == 'sigungu' ? _sigunguMap : _sidoMap);
     final Map<String, dynamic>? selectedItem = _selectedRegion == null
         ? null
         : items.cast<Map<String, dynamic>?>().firstWhere(
@@ -1002,7 +1284,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
               ),
               const SizedBox(height: 4),
               const Text(
-                '전국 시도(연간 농작물재배면적)와 시군구(농림어업총조사) 통계로 주산지를 한눈에 비교하고 바로 1단계 발굴로 넘깁니다.',
+                '전국 시도(연간 농작물재배면적)와 시군구·읍면동(농림어업총조사) 3단계 통계로 주산지를 비교하고 바로 1단계 발굴로 넘깁니다.',
                 style: TextStyle(fontSize: 12, color: kHangyeolMuted),
               ),
               if (!widget.kosisConfigured) ...[
@@ -1104,6 +1386,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                             setState(() {
                               _level = 'sido';
                               _sidoFilter = '전체';
+                              _sigunguFilter = '';
                               _selectedRegion = null;
                             });
                             _fetchData();
@@ -1119,6 +1402,28 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                             if (_level == 'sigungu') return;
                             setState(() {
                               _level = 'sigungu';
+                              _sigunguFilter = '';
+                              _selectedRegion = null;
+                            });
+                            _fetchData();
+                          },
+                  ),
+                  hangyeolChoicePill(
+                    key: const Key('map-level-emd'),
+                    label: '읍면동별 (총조사)',
+                    selected: _level == 'emd',
+                    onSelected: _loading
+                        ? null
+                        : (_) {
+                            if (_level == 'emd') return;
+                            final nextSido = _pickDefaultSidoForEmd();
+                            final nextSigungu = (_sidoFilter == nextSido && _sigunguFilter.isNotEmpty)
+                                ? _sigunguFilter
+                                : _pickDefaultSigunguForEmd(nextSido);
+                            setState(() {
+                              _level = 'emd';
+                              _sidoFilter = nextSido;
+                              _sigunguFilter = nextSigungu;
                               _selectedRegion = null;
                             });
                             _fetchData();
@@ -1185,7 +1490,10 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                             setState(() => _metric = 'farms');
                             if (_level == 'sido') {
                               // 시도 연간 통계에는 농가수가 없는 경우가 많아 시군구 총조사로 자동 전환 안내 가능
-                              setState(() => _level = 'sigungu');
+                              setState(() {
+                                _level = 'sigungu';
+                                _sigunguFilter = '';
+                              });
                             }
                             _fetchData();
                           },
@@ -1230,6 +1538,89 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                       ),
                     ),
                   ],
+                ),
+              ] else if (_level == 'emd') ...[
+                const SizedBox(height: 8),
+                Builder(
+                  builder: (context) {
+                    final sidoOpts = _sidoOptionsNoAll;
+                    final selectedSido = sidoOpts.contains(_sidoFilter) ? _sidoFilter : sidoOpts.first;
+                    final sigunguOpts = _sigunguOptionsForSido(selectedSido);
+                    final selectedSigungu = sigunguOpts.contains(_sigunguFilter)
+                        ? _sigunguFilter
+                        : (sigunguOpts.isNotEmpty ? sigunguOpts.first : null);
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: InputDecorator(
+                            decoration: const InputDecoration(
+                              labelText: '시도',
+                              fillColor: Colors.white,
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                key: const Key('map-sido-filter'),
+                                value: selectedSido,
+                                isExpanded: true,
+                                isDense: true,
+                                items: [
+                                  for (final opt in sidoOpts)
+                                    DropdownMenuItem(value: opt, child: Text(opt, style: const TextStyle(fontSize: 12.5))),
+                                ],
+                                onChanged: _loading
+                                    ? null
+                                    : (v) {
+                                        if (v == null) return;
+                                        setState(() {
+                                          _sidoFilter = v;
+                                          _sigunguFilter = _pickDefaultSigunguForEmd(v);
+                                          _selectedRegion = null;
+                                        });
+                                        _fetchData();
+                                      },
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: InputDecorator(
+                            decoration: const InputDecoration(
+                              labelText: '시군구',
+                              fillColor: Colors.white,
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                key: const Key('map-sigungu-filter'),
+                                value: selectedSigungu,
+                                isExpanded: true,
+                                isDense: true,
+                                hint: const Text('시군구 선택', style: TextStyle(fontSize: 12)),
+                                items: [
+                                  for (final opt in sigunguOpts)
+                                    DropdownMenuItem(value: opt, child: Text(opt, style: const TextStyle(fontSize: 12.5))),
+                                ],
+                                onChanged: _loading
+                                    ? null
+                                    : (v) {
+                                        if (v == null) return;
+                                        setState(() {
+                                          _sigunguFilter = v;
+                                          _selectedRegion = null;
+                                        });
+                                        _fetchData();
+                                      },
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ],
             ],
@@ -1328,7 +1719,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                     Text(
                       _data == null
                           ? '대한민국 행정구역 지도'
-                          : '$cropTitle (${_level == 'sigungu' ? '시군구' : '시도'}${yearStr.isNotEmpty ? ' · $yearStr년' : ''})',
+                          : '$cropTitle (${_level == 'emd' ? (_sigunguFilter.isNotEmpty ? '$_sigunguFilter 읍·면·동' : '읍·면·동') : (_level == 'sigungu' ? '시군구' : '시도')}${yearStr.isNotEmpty ? ' · $yearStr년' : ''})',
                       style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: kHangyeolInk),
                     ),
                     if (_data != null)
@@ -1341,12 +1732,21 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                   ],
                 ),
               ),
-              if (_level == 'sigungu' && _sidoFilter != '전체')
+              if (_level == 'emd' && _sidoFilter.isNotEmpty && _sidoFilter != '전체')
+                TextButton.icon(
+                  onPressed: _loading ? null : () => _drilldownToSigungu(_sidoFilter),
+                  icon: const Icon(Icons.arrow_back, size: 16),
+                  label: const Text('시군구로'),
+                )
+              else if (_level == 'sigungu' && _sidoFilter != '전체')
                 TextButton.icon(
                   onPressed: _loading
                       ? null
                       : () {
-                          setState(() => _sidoFilter = '전체');
+                          setState(() {
+                            _sidoFilter = '전체';
+                            _selectedRegion = null;
+                          });
                           _fetchData();
                         },
                   icon: const Icon(Icons.zoom_out_map, size: 16),
@@ -1354,12 +1754,67 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                 ),
             ],
           ),
+          if (_level == 'sigungu' || _level == 'emd') ...[
+            const SizedBox(height: 6),
+            Wrap(
+              key: const Key('map-breadcrumb'),
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 4,
+              runSpacing: 2,
+              children: [
+                InkWell(
+                  onTap: _loading
+                      ? null
+                      : () {
+                          setState(() {
+                            _level = 'sido';
+                            _sidoFilter = '전체';
+                            _sigunguFilter = '';
+                            _selectedRegion = null;
+                          });
+                          _fetchData();
+                        },
+                  child: const Text(
+                    '전국',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolPrimary),
+                  ),
+                ),
+                const Text('›', style: TextStyle(fontSize: 12, color: kHangyeolSubtle)),
+                if (_sidoFilter == '전체' || _sidoFilter.isEmpty)
+                  const Text(
+                    '전체 시군구',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                  )
+                else if (_level == 'emd')
+                  InkWell(
+                    onTap: _loading ? null : () => _drilldownToSigungu(_sidoFilter),
+                    child: Text(
+                      _sidoFilter,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolPrimary),
+                    ),
+                  )
+                else
+                  Text(
+                    _sidoFilter,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                  ),
+                if (_level == 'emd' && _sigunguFilter.isNotEmpty) ...[
+                  const Text('›', style: TextStyle(fontSize: 12, color: kHangyeolSubtle)),
+                  Text(
+                    _sigunguFilter,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                  ),
+                ],
+              ],
+            ),
+          ],
           const SizedBox(height: 8),
           KoreaChoroplethMap(
             dataset: activeDataset,
             valuesByRegion: valuesByRegion,
             selectedRegion: _selectedRegion,
-            focusSido: _level == 'sigungu' && _sidoFilter != '전체' ? _sidoFilter : null,
+            focusSido: _level != 'sido' && _sidoFilter != '전체' ? _sidoFilter : null,
+            focusSigungu: _level == 'emd' && _sigunguFilter.isNotEmpty ? _sigunguFilter : null,
             unitLabel: unitLabel,
             metricDecimals: decimals,
             height: 390,
@@ -1368,11 +1823,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                 setState(() => _selectedRegion = null);
                 return;
               }
-              final key = valuesByRegion.containsKey(feat.fullName)
-                  ? feat.fullName
-                  : (feat.parentCity.isNotEmpty && valuesByRegion.containsKey('${feat.sido} ${feat.parentCity}')
-                      ? '${feat.sido} ${feat.parentCity}'
-                      : feat.fullName);
+              final key = _resolveFeatureRegionKey(feat, valuesByRegion);
               setState(() => _selectedRegion = key);
             },
           ),
@@ -1392,6 +1843,10 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
   }) {
     final regionKey = (item['regionKey'] ?? '').toString();
     final sido = (item['sido'] ?? '').toString();
+    final sigungu = (item['sigungu'] ?? '').toString();
+    final emdTargetSigungu = sigungu.isNotEmpty
+        ? sigungu
+        : (sido == '세종특별자치시' ? '세종특별자치시' : '');
     final mainVal = useFarms
         ? ((item['farms'] as num?)?.toDouble() ?? 0.0)
         : ((item['areaHa'] as num?)?.toDouble() ?? 0.0);
@@ -1445,6 +1900,16 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   ),
                   child: const Text('시군구 보기', style: TextStyle(fontSize: 12)),
+                ),
+              if (_level == 'sigungu' && sido.isNotEmpty && emdTargetSigungu.isNotEmpty)
+                OutlinedButton(
+                  key: const Key('map-drilldown-emd-button'),
+                  onPressed: _loading ? null : () => _drilldownToEmd(sido, emdTargetSigungu),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  ),
+                  child: const Text('읍면동 보기', style: TextStyle(fontSize: 12)),
                 ),
               FilledButton(
                 key: const Key('map-transfer-selected-button'),
@@ -1560,6 +2025,10 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
     final regionKey = (item['regionKey'] ?? '').toString();
     final sido = (item['sido'] ?? '').toString();
     final sigungu = (item['sigungu'] ?? '').toString();
+    final emd = (item['emd'] ?? '').toString();
+    final emdTargetSigungu = sigungu.isNotEmpty
+        ? sigungu
+        : (sido == '세종특별자치시' ? '세종특별자치시' : '');
     final val = useFarms
         ? ((item['farms'] as num?)?.toDouble() ?? 0.0)
         : ((item['areaHa'] as num?)?.toDouble() ?? 0.0);
@@ -1598,9 +2067,11 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                 ),
                 Expanded(
                   child: Text(
-                    _level == 'sigungu' && sigungu.isNotEmpty
-                        ? (_sidoFilter == '전체' ? '${_shortSidoLabel(sido)} $sigungu' : sigungu)
-                        : regionKey,
+                    (_level == 'emd' && emd.isNotEmpty)
+                        ? emd
+                        : (_level == 'sigungu' && sigungu.isNotEmpty
+                            ? (_sidoFilter == '전체' ? '${_shortSidoLabel(sido)} $sigungu' : sigungu)
+                            : regionKey),
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
                   ),
@@ -1656,6 +2127,17 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     child: const Text('시군구', style: TextStyle(fontSize: 11.5)),
+                  ),
+                if (_level == 'sigungu' && sido.isNotEmpty && emdTargetSigungu.isNotEmpty)
+                  TextButton(
+                    key: Key('map-row-emd-$rank'),
+                    onPressed: _loading ? null : () => _drilldownToEmd(sido, emdTargetSigungu),
+                    style: TextButton.styleFrom(
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text('읍면동', style: TextStyle(fontSize: 11.5)),
                   ),
                 TextButton(
                   key: Key('map-row-transfer-$rank'),

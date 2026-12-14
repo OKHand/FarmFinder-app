@@ -80,6 +80,67 @@ class _MapFakeClient extends AppsScriptPlatformClient {
         final crop = (params?['cropItem'] ?? '대파').toString();
         final level = (params?['level'] ?? 'sido').toString();
         final sidoFilter = (params?['sidoFilter'] ?? '').toString();
+        final sigunguFilter = (params?['sigunguFilter'] ?? '').toString();
+        if (level == 'emd') {
+          return {
+            'cropItem': crop,
+            'matchedLabels': [crop],
+            'level': 'emd',
+            'facility': params?['facility'] ?? 'all',
+            'metric': params?['metric'] ?? 'area',
+            'sidoFilter': sidoFilter,
+            'sigunguFilter': sigunguFilter,
+            'year': '2025',
+            'compareYear': '2020',
+            'unit': 'ha',
+            'hasFarms': true,
+            'totalAreaHa': 980,
+            'prevTotalAreaHa': 860,
+            'totalFarms': 510,
+            'prevTotalFarms': 460,
+            'sources': [
+              {
+                'tblId': 'DT_1AG25411',
+                'tableName': '2025 농림어업총조사 채소·특용작물 재배 농가 및 면적',
+                'facilityType': 'open',
+                'year': '2025',
+                'compareYear': '2020',
+              },
+            ],
+            'items': [
+              {
+                'regionKey': '전라남도 신안군 지도읍',
+                'sido': '전라남도',
+                'sigungu': '신안군',
+                'emd': '지도읍',
+                'areaHa': 620,
+                'prevAreaHa': 540,
+                'openAreaHa': 620,
+                'greenhouseAreaHa': 0,
+                'farms': 320,
+                'prevFarms': 290,
+                'sharePct': 63.3,
+                'yoyPct': 14.8,
+              },
+              {
+                'regionKey': '전라남도 신안군 임자면',
+                'sido': '전라남도',
+                'sigungu': '신안군',
+                'emd': '임자면',
+                'areaHa': 360,
+                'prevAreaHa': 320,
+                'openAreaHa': 360,
+                'greenhouseAreaHa': 0,
+                'farms': 190,
+                'prevFarms': 170,
+                'sharePct': 36.7,
+                'yoyPct': 12.5,
+              },
+            ],
+            'availableCrops': ['대파', '고추', '배추'],
+            'notice': '',
+          };
+        }
         if (level == 'sigungu') {
           return {
             'cropItem': crop,
@@ -88,6 +149,7 @@ class _MapFakeClient extends AppsScriptPlatformClient {
             'facility': params?['facility'] ?? 'all',
             'metric': params?['metric'] ?? 'area',
             'sidoFilter': sidoFilter,
+            'sigunguFilter': '',
             'year': '2025',
             'compareYear': '2020',
             'unit': 'ha',
@@ -224,9 +286,21 @@ void main() {
         '세종특별자치시',
       ]),
     );
+
+    final cbEmdDs = await KoreaMapDataset.loadAsset('assets/maps/emd/33.json');
+    expect(cbEmdDs.level, 'emd');
+    final jecheonFeats = cbEmdDs.features.where((f) => f.sigungu == '제천시').toList();
+    expect(jecheonFeats.length, 17);
+    expect(cbEmdDs.features.map((f) => f.fullName).toSet(), contains('충청북도 제천시 봉양읍'));
+
+    final daeguEmdDs = await KoreaMapDataset.loadAsset('assets/maps/emd/22.json');
+    expect(daeguEmdDs.features.map((f) => f.fullName).toSet(), contains('대구광역시 군위군 삼국유사면'));
+
+    final sejongEmdDs = await KoreaMapDataset.loadAsset('assets/maps/emd/29.json');
+    expect(sejongEmdDs.features.map((f) => f.fullName).toSet(), contains('세종특별자치시 조치원읍'));
   });
 
-  testWidgets('Stage 0 Production Map renders choropleth + ranking, drills down sido->sigungu, and transfers region to Stage 1', (tester) async {
+  testWidgets('Stage 0 Production Map renders choropleth + ranking, drills down sido->sigungu->emd, and transfers region to Stage 1', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(900, 1200);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -256,6 +330,7 @@ void main() {
     await tester.runAsync(() async {
       await KoreaMapDataset.loadAsset('assets/maps/korea_sido.json');
       await KoreaMapDataset.loadAsset('assets/maps/korea_sigungu.json');
+      await KoreaMapDataset.loadAsset('assets/maps/emd/36.json');
       await Future<void>.delayed(const Duration(milliseconds: 50));
     });
     await tester.pumpAndSettle();
@@ -278,10 +353,26 @@ void main() {
     final sigunguCall = client.calls.lastWhere((c) => c.action == 'farmfinder.productionMap');
     expect(sigunguCall.params?['level'], 'sigungu');
     expect(sigunguCall.params?['sidoFilter'], '전라남도');
+    expect(find.byKey(const Key('map-breadcrumb')), findsOneWidget);
     expect(find.text('신안군'), findsOneWidget);
     expect(find.text('영광군'), findsOneWidget);
 
-    // Transfer rank #1 (전라남도 신안군) to Stage 1
+    // Drill down from rank #1 (신안군) into emd view with sidoFilter='전라남도' & sigunguFilter='신안군'
+    await tester.ensureVisible(find.byKey(const Key('map-row-emd-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('map-row-emd-1')));
+    await tester.pumpAndSettle();
+
+    final emdCall = client.calls.lastWhere((c) => c.action == 'farmfinder.productionMap');
+    expect(emdCall.params?['level'], 'emd');
+    expect(emdCall.params?['sidoFilter'], '전라남도');
+    expect(emdCall.params?['sigunguFilter'], '신안군');
+    expect(find.byKey(const Key('map-breadcrumb')), findsOneWidget);
+    expect(find.byKey(const Key('map-sigungu-filter')), findsOneWidget);
+    expect(find.text('지도읍'), findsOneWidget);
+    expect(find.text('임자면'), findsOneWidget);
+
+    // Transfer rank #1 (전라남도 신안군 지도읍) to Stage 1
     await tester.ensureVisible(find.byKey(const Key('map-row-transfer-1')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('map-row-transfer-1')));
@@ -290,7 +381,7 @@ void main() {
     expect(find.byKey(const Key('ff-discover-btn')), findsOneWidget);
     final regionField = tester.widget<TextField>(find.byKey(const Key('ff-region')));
     final cropField = tester.widget<TextField>(find.byKey(const Key('ff-crop')));
-    expect(regionField.controller?.text, '전라남도 신안군');
+    expect(regionField.controller?.text, '전라남도 신안군 지도읍');
     expect(cropField.controller?.text, '대파');
   });
 
