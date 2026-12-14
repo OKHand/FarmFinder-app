@@ -1,0 +1,1700 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../ui/hangyeol_theme.dart';
+import 'client.dart';
+
+const List<String> kDefaultMapCropPresets = <String>[
+  '대파',
+  '고추',
+  '배추',
+  '무',
+  '양파',
+  '마늘',
+  '오이',
+  '토마토',
+  '딸기',
+  '수박',
+  '참외',
+  '호박',
+  '시금치',
+  '상추',
+  '사과',
+  '배',
+  '감귤',
+  '감자',
+  '고구마',
+];
+
+const List<String> kSidoFilterOptions = <String>[
+  '전체',
+  '서울특별시',
+  '부산광역시',
+  '대구광역시',
+  '인천광역시',
+  '광주광역시',
+  '대전광역시',
+  '울산광역시',
+  '세종특별자치시',
+  '경기도',
+  '강원특별자치도',
+  '충청북도',
+  '충청남도',
+  '전북특별자치도',
+  '전라남도',
+  '경상북도',
+  '경상남도',
+  '제주특별자치도',
+];
+
+String _shortSidoLabel(String sido) {
+  switch (sido) {
+    case '서울특별시':
+      return '서울';
+    case '부산광역시':
+      return '부산';
+    case '대구광역시':
+      return '대구';
+    case '인천광역시':
+      return '인천';
+    case '광주광역시':
+      return '광주';
+    case '대전광역시':
+      return '대전';
+    case '울산광역시':
+      return '울산';
+    case '세종특별자치시':
+      return '세종';
+    case '경기도':
+      return '경기';
+    case '강원특별자치도':
+      return '강원';
+    case '충청북도':
+      return '충북';
+    case '충청남도':
+      return '충남';
+    case '전북특별자치도':
+      return '전북';
+    case '전라남도':
+      return '전남';
+    case '경상북도':
+      return '경북';
+    case '경상남도':
+      return '경남';
+    case '제주특별자치도':
+      return '제주';
+    default:
+      return sido;
+  }
+}
+
+String _formatNumber(num val, {int decimals = 0}) {
+  final fixed = val.toStringAsFixed(decimals);
+  final parts = fixed.split('.');
+  final intPart = parts[0];
+  final sign = intPart.startsWith('-') ? '-' : '';
+  final digits = sign.isNotEmpty ? intPart.substring(1) : intPart;
+  final buf = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    final fromEnd = digits.length - i;
+    if (i > 0 && fromEnd % 3 == 0) buf.write(',');
+    buf.write(digits[i]);
+  }
+  final formattedInt = '$sign$buf';
+  if (parts.length == 1 || decimals == 0) return formattedInt;
+  if (parts[1] == '0') return formattedInt;
+  return '$formattedInt.${parts[1]}';
+}
+
+class KoreaMapFeature {
+  KoreaMapFeature({
+    required this.code,
+    required this.sido,
+    required this.name,
+    required this.parentCity,
+    required this.fullName,
+    required this.labelPos,
+    required this.rings,
+  })  : _bbox = _computeRingsBbox(rings),
+        _approxArea = _computeRingsApproxArea(rings);
+
+  factory KoreaMapFeature.fromJson(Map<String, dynamic> json) {
+    final rawLabel = json['labelPos'] as List? ?? const [];
+    final labelLon = rawLabel.isNotEmpty ? (rawLabel[0] as num).toDouble() : 127.5;
+    final labelLat = rawLabel.length > 1 ? (rawLabel[1] as num).toDouble() : 36.0;
+    final rawRings = json['rings'] as List? ?? const [];
+    final parsedRings = <List<Offset>>[];
+    for (final ring in rawRings) {
+      if (ring is! List) continue;
+      final pts = <Offset>[];
+      for (final pt in ring) {
+        if (pt is List && pt.length >= 2) {
+          pts.add(Offset((pt[0] as num).toDouble(), (pt[1] as num).toDouble()));
+        }
+      }
+      if (pts.length >= 3) parsedRings.add(pts);
+    }
+    final sido = (json['sido'] ?? '').toString().trim();
+    var name = (json['name'] ?? '').toString().trim();
+    var fullName = (json['fullName'] ?? '').toString().trim();
+    if (sido == '세종특별자치시') {
+      name = '세종시';
+      fullName = '세종특별자치시';
+    }
+    return KoreaMapFeature(
+      code: (json['code'] ?? '').toString(),
+      sido: sido,
+      name: name,
+      parentCity: (json['parentCity'] ?? '').toString().trim(),
+      fullName: fullName,
+      labelPos: Offset(labelLon, labelLat),
+      rings: parsedRings,
+    );
+  }
+
+  final String code;
+  final String sido;
+  final String name;
+  final String parentCity;
+  final String fullName;
+  final Offset labelPos;
+  final List<List<Offset>> rings;
+  final Rect _bbox;
+  final double _approxArea;
+
+  Rect get geoBounds => _bbox;
+  double get approxArea => _approxArea;
+
+  static Rect _computeRingsBbox(List<List<Offset>> rings) {
+    var minX = double.infinity;
+    var minY = double.infinity;
+    var maxX = double.negativeInfinity;
+    var maxY = double.negativeInfinity;
+    for (final ring in rings) {
+      for (final p in ring) {
+        if (p.dx < minX) minX = p.dx;
+        if (p.dx > maxX) maxX = p.dx;
+        if (p.dy < minY) minY = p.dy;
+        if (p.dy > maxY) maxY = p.dy;
+      }
+    }
+    if (!minX.isFinite) return const Rect.fromLTWH(126, 33, 4, 5);
+    return Rect.fromLTRB(minX, minY, maxX, maxY);
+  }
+
+  static double _computeRingsApproxArea(List<List<Offset>> rings) {
+    var total = 0.0;
+    for (final ring in rings) {
+      if (ring.length < 3) continue;
+      var sum = 0.0;
+      for (var i = 0; i < ring.length; i++) {
+        final a = ring[i];
+        final b = ring[(i + 1) % ring.length];
+        sum += a.dx * b.dy - b.dx * a.dy;
+      }
+      total += sum.abs() * 0.5;
+    }
+    return total;
+  }
+
+  bool containsLonLat(double lon, double lat) {
+    if (lon < _bbox.left || lon > _bbox.right || lat < _bbox.top || lat > _bbox.bottom) {
+      return false;
+    }
+    for (final ring in rings) {
+      if (_pointInRing(lon, lat, ring)) return true;
+    }
+    return false;
+  }
+
+  static bool _pointInRing(double x, double y, List<Offset> ring) {
+    var inside = false;
+    for (int i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      final xi = ring[i].dx;
+      final yi = ring[i].dy;
+      final xj = ring[j].dx;
+      final yj = ring[j].dy;
+      final intersect = ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / ((yj - yi) == 0 ? 1e-12 : (yj - yi)) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+}
+
+class KoreaMapDataset {
+  const KoreaMapDataset({
+    required this.level,
+    required this.bbox,
+    required this.features,
+  });
+
+  factory KoreaMapDataset.fromJson(Map<String, dynamic> json) {
+    final rawBox = json['bbox'] as List? ?? const [124.5, 33.1, 131.0, 38.65];
+    final box = <double>[
+      (rawBox[0] as num).toDouble(),
+      (rawBox[1] as num).toDouble(),
+      (rawBox[2] as num).toDouble(),
+      (rawBox[3] as num).toDouble(),
+    ];
+    final rawFeats = json['features'] as List? ?? const [];
+    final parsedFeats = rawFeats
+        .whereType<Map>()
+        .map((m) => KoreaMapFeature.fromJson(Map<String, dynamic>.from(m)))
+        .toList();
+    return KoreaMapDataset(
+      level: (json['level'] ?? 'sido').toString(),
+      bbox: box,
+      features: parsedFeats,
+    );
+  }
+
+  static final Map<String, KoreaMapDataset> _assetCache = <String, KoreaMapDataset>{};
+
+  static Future<KoreaMapDataset> loadAsset(String assetPath, {AssetBundle? bundle}) async {
+    if (bundle == null) {
+      final cached = _assetCache[assetPath];
+      if (cached != null) return cached;
+    }
+    final text = await (bundle ?? rootBundle).loadString(assetPath);
+    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    final dataset = KoreaMapDataset.fromJson(decoded);
+    if (bundle == null) {
+      _assetCache[assetPath] = dataset;
+    }
+    return dataset;
+  }
+
+  final String level;
+  final List<double> bbox; // [minLon, minLat, maxLon, maxLat]
+  final List<KoreaMapFeature> features;
+}
+
+class _GeoProjection {
+  factory _GeoProjection.fit({
+    required KoreaMapDataset dataset,
+    required Size size,
+    String? focusSido,
+    double padding = 14,
+  }) {
+    var minLon = dataset.bbox[0];
+    var minLat = dataset.bbox[1];
+    var maxLon = dataset.bbox[2];
+    var maxLat = dataset.bbox[3];
+
+    if (focusSido != null && focusSido.isNotEmpty && focusSido != '전체') {
+      final matching = dataset.features.where((f) => f.sido == focusSido).toList();
+      if (matching.isNotEmpty) {
+        var fMinLon = double.infinity;
+        var fMinLat = double.infinity;
+        var fMaxLon = double.negativeInfinity;
+        var fMaxLat = double.negativeInfinity;
+        for (final f in matching) {
+          final b = f.geoBounds;
+          if (b.left < fMinLon) fMinLon = b.left;
+          if (b.right > fMaxLon) fMaxLon = b.right;
+          if (b.top < fMinLat) fMinLat = b.top;
+          if (b.bottom > fMaxLat) fMaxLat = b.bottom;
+        }
+        if (fMinLon.isFinite && fMaxLon > fMinLon && fMaxLat > fMinLat) {
+          final lonPad = math.max(0.06, (fMaxLon - fMinLon) * 0.08);
+          final latPad = math.max(0.05, (fMaxLat - fMinLat) * 0.08);
+          minLon = fMinLon - lonPad;
+          maxLon = fMaxLon + lonPad;
+          minLat = fMinLat - latPad;
+          maxLat = fMaxLat + latPad;
+        }
+      }
+    }
+
+    final midLat = (minLat + maxLat) * 0.5;
+    final lonCos = math.cos(midLat * math.pi / 180.0).clamp(0.5, 1.0);
+    final spanX = math.max(1e-5, (maxLon - minLon) * lonCos);
+    final spanY = math.max(1e-5, maxLat - minLat);
+
+    final usableW = math.max(20.0, size.width - padding * 2);
+    final usableH = math.max(20.0, size.height - padding * 2);
+    final scale = math.min(usableW / spanX, usableH / spanY);
+    final drawnW = spanX * scale;
+    final drawnH = spanY * scale;
+    final originX = (size.width - drawnW) * 0.5;
+    final originY = (size.height - drawnH) * 0.5;
+
+    return _GeoProjection._(
+      minLon: minLon,
+      maxLat: maxLat,
+      lonCos: lonCos,
+      scale: scale,
+      originX: originX,
+      originY: originY,
+    );
+  }
+
+  const _GeoProjection._({
+    required this.minLon,
+    required this.maxLat,
+    required this.lonCos,
+    required this.scale,
+    required this.originX,
+    required this.originY,
+  });
+
+  final double minLon;
+  final double maxLat;
+  final double lonCos;
+  final double scale;
+  final double originX;
+  final double originY;
+
+  Offset project(double lon, double lat) {
+    final x = originX + (lon - minLon) * lonCos * scale;
+    final y = originY + (maxLat - lat) * scale;
+    return Offset(x, y);
+  }
+
+  Offset unproject(Offset pos) {
+    final lon = minLon + (pos.dx - originX) / (lonCos * scale);
+    final lat = maxLat - (pos.dy - originY) / scale;
+    return Offset(lon, lat);
+  }
+}
+
+Color _choroplethColorForValue(double value, double maxValue) {
+  if (value <= 0 || maxValue <= 0) return const Color(0xfff1f5f2);
+  final t = math.sqrt((value / maxValue).clamp(0.0, 1.0));
+  if (t <= 0.25) return const Color(0xffd7ede0);
+  if (t <= 0.45) return const Color(0xff9fd4b6);
+  if (t <= 0.65) return const Color(0xff5eb385);
+  if (t <= 0.83) return const Color(0xff2e8a5c);
+  return const Color(0xff16553b);
+}
+
+class KoreaChoroplethMap extends StatefulWidget {
+  const KoreaChoroplethMap({
+    super.key,
+    required this.dataset,
+    required this.valuesByRegion,
+    this.selectedRegion,
+    this.focusSido,
+    this.unitLabel = 'ha',
+    this.metricDecimals = 0,
+    this.onSelectRegion,
+    this.height = 410,
+  });
+
+  final KoreaMapDataset? dataset;
+  final Map<String, double> valuesByRegion;
+  final String? selectedRegion;
+  final String? focusSido;
+  final String unitLabel;
+  final int metricDecimals;
+  final ValueChanged<KoreaMapFeature?>? onSelectRegion;
+  final double height;
+
+  @override
+  State<KoreaChoroplethMap> createState() => _KoreaChoroplethMapState();
+}
+
+class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
+  final TransformationController _transformCtrl = TransformationController();
+  String? _hoveredRegion;
+
+  @override
+  void didUpdateWidget(covariant KoreaChoroplethMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dataset?.level != widget.dataset?.level || oldWidget.focusSido != widget.focusSido) {
+      _transformCtrl.value = Matrix4.identity();
+    }
+  }
+
+  @override
+  void dispose() {
+    _transformCtrl.dispose();
+    super.dispose();
+  }
+
+  KoreaMapFeature? _hitTest(Offset localPos, Size size) {
+    final ds = widget.dataset;
+    if (ds == null) return null;
+    final proj = _GeoProjection.fit(dataset: ds, size: size, focusSido: widget.focusSido);
+    final geo = proj.unproject(localPos);
+    final hits = <KoreaMapFeature>[];
+    for (final feat in ds.features) {
+      if (widget.focusSido != null &&
+          widget.focusSido!.isNotEmpty &&
+          widget.focusSido != '전체' &&
+          feat.sido != widget.focusSido) {
+        continue;
+      }
+      if (feat.containsLonLat(geo.dx, geo.dy)) {
+        hits.add(feat);
+      }
+    }
+    if (hits.isEmpty) return null;
+    if (hits.length > 1) {
+      hits.sort((a, b) => a.approxArea.compareTo(b.approxArea));
+    }
+    return hits.first;
+  }
+
+  double get _maxValue {
+    var m = 0.0;
+    for (final v in widget.valuesByRegion.values) {
+      if (v > m) m = v;
+    }
+    return m;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = widget.dataset;
+    final maxVal = _maxValue;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          height: widget.height,
+          decoration: BoxDecoration(
+            color: const Color(0xfff8fbf9),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: kHangyeolBorder),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: ds == null
+              ? const Center(child: CircularProgressIndicator(strokeWidth: 2.2))
+              : Stack(
+                  children: [
+                    Positioned.fill(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final size = Size(constraints.maxWidth, constraints.maxHeight);
+                          return InteractiveViewer(
+                            transformationController: _transformCtrl,
+                            minScale: 1.0,
+                            maxScale: 6.0,
+                            child: MouseRegion(
+                              onHover: (ev) {
+                                final hit = _hitTest(ev.localPosition, size);
+                                final next = hit?.fullName;
+                                if (next != _hoveredRegion) {
+                                  setState(() => _hoveredRegion = next);
+                                }
+                              },
+                              onExit: (_) {
+                                if (_hoveredRegion != null) {
+                                  setState(() => _hoveredRegion = null);
+                                }
+                              },
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTapUp: (details) {
+                                  final hit = _hitTest(details.localPosition, size);
+                                  widget.onSelectRegion?.call(hit);
+                                },
+                                child: CustomPaint(
+                                  size: size,
+                                  painter: _KoreaMapPainter(
+                                    dataset: ds,
+                                    valuesByRegion: widget.valuesByRegion,
+                                    maxValue: maxVal,
+                                    selectedRegion: widget.selectedRegion,
+                                    hoveredRegion: _hoveredRegion,
+                                    focusSido: widget.focusSido,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Material(
+                        color: Colors.white.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(10),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: '화면 맞춤',
+                              visualDensity: VisualDensity.compact,
+                              iconSize: 18,
+                              onPressed: () => _transformCtrl.value = Matrix4.identity(),
+                              icon: const Icon(Icons.fit_screen_outlined, color: kHangyeolInk),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 10,
+                      bottom: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.88),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: kHangyeolDivider),
+                        ),
+                        child: const Text(
+                          '지역을 누르면 세부 수치 확인 · 확대/이동 가능',
+                          style: TextStyle(fontSize: 10.5, color: kHangyeolMuted),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        const SizedBox(height: 8),
+        _MapColorLegend(
+          maxValue: maxVal,
+          unitLabel: widget.unitLabel,
+          decimals: widget.metricDecimals,
+        ),
+      ],
+    );
+  }
+}
+
+double _lookupFeatureValue(KoreaMapFeature feat, Map<String, double> valuesByRegion) {
+  return valuesByRegion[feat.fullName] ??
+      (feat.parentCity.isNotEmpty ? valuesByRegion['${feat.sido} ${feat.parentCity}'] : null) ??
+      0.0;
+}
+
+bool _matchesSelectedRegion(KoreaMapFeature feat, String? selectedRegion) {
+  if (selectedRegion == null || selectedRegion.isEmpty) return false;
+  if (feat.fullName == selectedRegion) return true;
+  if (feat.parentCity.isNotEmpty && '${feat.sido} ${feat.parentCity}' == selectedRegion) return true;
+  return false;
+}
+
+class _KoreaMapPainter extends CustomPainter {
+  _KoreaMapPainter({
+    required this.dataset,
+    required this.valuesByRegion,
+    required this.maxValue,
+    required this.selectedRegion,
+    required this.hoveredRegion,
+    required this.focusSido,
+  });
+
+  final KoreaMapDataset dataset;
+  final Map<String, double> valuesByRegion;
+  final double maxValue;
+  final String? selectedRegion;
+  final String? hoveredRegion;
+  final String? focusSido;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRect(Offset.zero & size);
+    final proj = _GeoProjection.fit(dataset: dataset, size: size, focusSido: focusSido);
+    final hasFocus = focusSido != null && focusSido!.isNotEmpty && focusSido != '전체';
+
+    final fillPaint = Paint()..style = PaintingStyle.fill;
+    final strokePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round;
+
+    final selectedFeats = <KoreaMapFeature>[];
+    KoreaMapFeature? hoveredFeat;
+
+    // 1) Base polygons pass
+    for (final feat in dataset.features) {
+      final dimmed = hasFocus && feat.sido != focusSido;
+      if (_matchesSelectedRegion(feat, selectedRegion)) selectedFeats.add(feat);
+      if (feat.fullName == hoveredRegion) hoveredFeat = feat;
+
+      final val = _lookupFeatureValue(feat, valuesByRegion);
+      fillPaint.color = dimmed
+          ? const Color(0xfff0f2f0)
+          : _choroplethColorForValue(val, maxValue);
+
+      strokePaint
+        ..color = dimmed ? const Color(0xffdfe5e1) : Colors.white.withValues(alpha: 0.92)
+        ..strokeWidth = dataset.level == 'sido' ? 1.15 : (hasFocus ? 1.0 : 0.45);
+
+      for (final ring in feat.rings) {
+        final path = _buildPath(ring, proj);
+        canvas.drawPath(path, fillPaint);
+        canvas.drawPath(path, strokePaint);
+      }
+    }
+
+    // 2) Hovered highlight
+    if (hoveredFeat != null && !selectedFeats.contains(hoveredFeat)) {
+      final hPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..color = const Color(0xff0b3d28)
+        ..strokeWidth = 1.6
+        ..strokeJoin = StrokeJoin.round;
+      for (final ring in hoveredFeat.rings) {
+        canvas.drawPath(_buildPath(ring, proj), hPaint);
+      }
+    }
+
+    // 3) Selected highlight
+    if (selectedFeats.isNotEmpty) {
+      final sPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..color = const Color(0xffc85a17)
+        ..strokeWidth = 2.4
+        ..strokeJoin = StrokeJoin.round;
+      for (final sf in selectedFeats) {
+        for (final ring in sf.rings) {
+          canvas.drawPath(_buildPath(ring, proj), sPaint);
+        }
+      }
+    }
+
+    // 4) Non-overlapping concise region labels
+    final placedRects = <Rect>[];
+    final labelCandidates = dataset.features.where((f) {
+      if (hasFocus && f.sido != focusSido) return false;
+      if (dataset.level == 'sido') return true;
+      final val = _lookupFeatureValue(f, valuesByRegion);
+      return hasFocus || _matchesSelectedRegion(f, selectedRegion) || val > 0;
+    }).toList();
+
+    labelCandidates.sort((a, b) {
+      final aSel = _matchesSelectedRegion(a, selectedRegion);
+      final bSel = _matchesSelectedRegion(b, selectedRegion);
+      if (aSel != bSel) return aSel ? -1 : 1;
+      final va = _lookupFeatureValue(a, valuesByRegion);
+      final vb = _lookupFeatureValue(b, valuesByRegion);
+      return vb.compareTo(va);
+    });
+
+    final maxLabels = dataset.level == 'sido' ? 17 : (hasFocus ? 28 : 16);
+    var drawnCount = 0;
+
+    for (final feat in labelCandidates) {
+      final isSelected = _matchesSelectedRegion(feat, selectedRegion);
+      if (drawnCount >= maxLabels && !isSelected) continue;
+      final pt = proj.project(feat.labelPos.dx, feat.labelPos.dy);
+      if (pt.dx < 6 || pt.dx > size.width - 6 || pt.dy < 6 || pt.dy > size.height - 6) {
+        continue;
+      }
+      final val = _lookupFeatureValue(feat, valuesByRegion);
+      final darkBg = maxValue > 0 && math.sqrt((val / maxValue).clamp(0.0, 1.0)) > 0.55;
+      final text = dataset.level == 'sido' ? _shortSidoLabel(feat.sido) : feat.name;
+
+      final tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            fontSize: dataset.level == 'sido' ? 10.5 : 9.5,
+            fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+            color: isSelected
+                ? const Color(0xff9c3d06)
+                : (darkBg ? Colors.white : kHangyeolInk),
+            shadows: darkBg
+                ? null
+                : const [
+                    Shadow(color: Colors.white, blurRadius: 3),
+                    Shadow(color: Colors.white, blurRadius: 3),
+                  ],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+
+      final rect = Rect.fromCenter(
+        center: pt,
+        width: tp.width + 6,
+        height: tp.height + 3,
+      );
+      if (!isSelected && placedRects.any((r) => r.overlaps(rect))) {
+        continue;
+      }
+      placedRects.add(rect);
+      if (isSelected) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(4)),
+          Paint()..color = Colors.white.withValues(alpha: 0.94),
+        );
+      }
+      tp.paint(canvas, Offset(pt.dx - tp.width * 0.5, pt.dy - tp.height * 0.5));
+      drawnCount++;
+    }
+  }
+
+  Path _buildPath(List<Offset> ring, _GeoProjection proj) {
+    final path = Path();
+    if (ring.isEmpty) return path;
+    final p0 = proj.project(ring[0].dx, ring[0].dy);
+    path.moveTo(p0.dx, p0.dy);
+    for (var i = 1; i < ring.length; i++) {
+      final p = proj.project(ring[i].dx, ring[i].dy);
+      path.lineTo(p.dx, p.dy);
+    }
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldRepaint(covariant _KoreaMapPainter oldDelegate) {
+    return oldDelegate.dataset != dataset ||
+        oldDelegate.valuesByRegion != valuesByRegion ||
+        oldDelegate.maxValue != maxValue ||
+        oldDelegate.selectedRegion != selectedRegion ||
+        oldDelegate.hoveredRegion != hoveredRegion ||
+        oldDelegate.focusSido != focusSido;
+  }
+}
+
+class _MapColorLegend extends StatelessWidget {
+  const _MapColorLegend({
+    required this.maxValue,
+    required this.unitLabel,
+    required this.decimals,
+  });
+
+  final double maxValue;
+  final String unitLabel;
+  final int decimals;
+
+  @override
+  Widget build(BuildContext context) {
+    const swatches = <Color>[
+      Color(0xfff1f5f2),
+      Color(0xffd7ede0),
+      Color(0xff9fd4b6),
+      Color(0xff5eb385),
+      Color(0xff2e8a5c),
+      Color(0xff16553b),
+    ];
+    return Row(
+      children: [
+        const Text('낮음 / 없음', style: TextStyle(fontSize: 11, color: kHangyeolSubtle)),
+        const SizedBox(width: 6),
+        for (final c in swatches)
+          Container(
+            width: 18,
+            height: 10,
+            margin: const EdgeInsets.only(right: 2),
+            decoration: BoxDecoration(
+              color: c,
+              borderRadius: BorderRadius.circular(2),
+              border: Border.all(color: kHangyeolBorder, width: 0.5),
+            ),
+          ),
+        const SizedBox(width: 6),
+        Text(
+          maxValue > 0 ? '최고 ${_formatNumber(maxValue, decimals: decimals)} $unitLabel' : '높음',
+          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: kHangyeolMuted),
+        ),
+      ],
+    );
+  }
+}
+
+class FarmFinderProductionMapPanel extends StatefulWidget {
+  const FarmFinderProductionMapPanel({
+    super.key,
+    required this.client,
+    required this.kosisConfigured,
+    required this.canWrite,
+    required this.onAuthError,
+    required this.onTransferToStage1,
+    this.sidoAssetPath = 'assets/maps/korea_sido.json',
+    this.sigunguAssetPath = 'assets/maps/korea_sigungu.json',
+  });
+
+  final AppsScriptPlatformClient client;
+  final bool kosisConfigured;
+  final bool canWrite;
+  final Future<void> Function(Object) onAuthError;
+  final void Function(String region, String cropItem) onTransferToStage1;
+  final String sidoAssetPath;
+  final String sigunguAssetPath;
+
+  @override
+  State<FarmFinderProductionMapPanel> createState() => _FarmFinderProductionMapPanelState();
+}
+
+class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPanel> {
+  final _cropCtrl = TextEditingController(text: '대파');
+  String _level = 'sido'; // 'sido' | 'sigungu'
+  String _facility = 'all'; // 'all' | 'open' | 'greenhouse'
+  String _metric = 'area'; // 'area' | 'farms'
+  String _sidoFilter = '전체';
+  String? _selectedRegion;
+  bool _showAllRows = false;
+
+  KoreaMapDataset? _sidoMap;
+  KoreaMapDataset? _sigunguMap;
+  String _assetError = '';
+
+  bool _loading = false;
+  String _error = '';
+  Map<String, dynamic>? _data;
+  bool _initialFetched = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMapAssets();
+    if (widget.kosisConfigured) {
+      _initialFetched = true;
+      _fetchData();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant FarmFinderProductionMapPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.kosisConfigured && widget.kosisConfigured && !_initialFetched && _data == null && !_loading) {
+      _initialFetched = true;
+      _fetchData();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cropCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadMapAssets() async {
+    try {
+      final sido = await KoreaMapDataset.loadAsset(widget.sidoAssetPath);
+      final sigungu = await KoreaMapDataset.loadAsset(widget.sigunguAssetPath);
+      if (mounted) {
+        setState(() {
+          _sidoMap = sido;
+          _sigunguMap = sigungu;
+          _assetError = '';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _assetError = '행정구역 지도 데이터 로드 실패: $e');
+      }
+    }
+  }
+
+  Future<void> _fetchData({bool forceRefresh = false}) async {
+    final crop = _cropCtrl.text.trim();
+    if (crop.isEmpty) {
+      setState(() => _error = '품목명을 입력해 주세요. (예: 대파, 고추, 배추, 딸기)');
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _loading = true;
+      _error = '';
+    });
+    try {
+      final params = <String, dynamic>{
+        'cropItem': crop,
+        'level': _level,
+        'facility': _facility,
+        'metric': _metric,
+        if (_level == 'sigungu' && _sidoFilter != '전체') 'sidoFilter': _sidoFilter,
+        if (forceRefresh) 'forceRefresh': true,
+      };
+      final res = await widget.client.call('farmfinder.productionMap', params: params);
+      if (!mounted) return;
+      final items = (res['items'] as List? ?? const []).whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+      final stillValidSelected = _selectedRegion != null &&
+          items.any((it) => (it['regionKey'] ?? '').toString() == _selectedRegion);
+      setState(() {
+        _data = res;
+        _selectedRegion = stillValidSelected
+            ? _selectedRegion
+            : (items.isNotEmpty ? (items.first['regionKey'] ?? '').toString() : null);
+        _showAllRows = false;
+      });
+    } on PlatformAuthFailure catch (e) {
+      if (const {'AUTH_REQUIRED', 'SESSION_EXPIRED', 'ACCESS_DENIED', 'IDENTITY_CHANGED'}.contains(e.code)) {
+        await widget.onAuthError(e);
+      }
+      if (mounted) {
+        setState(() => _error = e.message);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = '주산지 통계를 불러오지 못했습니다: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  void _drilldownToSigungu(String sidoName) {
+    setState(() {
+      _level = 'sigungu';
+      _sidoFilter = sidoName;
+      _selectedRegion = null;
+    });
+    _fetchData();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = (_data?['items'] as List? ?? const [])
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+    final hasFarms = _data?['hasFarms'] == true;
+    final useFarms = _metric == 'farms' && hasFarms;
+    final unitLabel = useFarms ? '가구' : 'ha';
+    final decimals = useFarms ? 0 : 0;
+
+    final valuesByRegion = <String, double>{};
+    for (final it in items) {
+      final key = (it['regionKey'] ?? '').toString();
+      if (key.isEmpty) continue;
+      final v = useFarms
+          ? ((it['farms'] as num?)?.toDouble() ?? 0.0)
+          : ((it['areaHa'] as num?)?.toDouble() ?? 0.0);
+      valuesByRegion[key] = v;
+    }
+
+    final activeDataset = _level == 'sigungu' ? _sigunguMap : _sidoMap;
+    final Map<String, dynamic>? selectedItem = _selectedRegion == null
+        ? null
+        : items.cast<Map<String, dynamic>?>().firstWhere(
+              (it) => (it?['regionKey'] ?? '').toString() == _selectedRegion,
+              orElse: () => null,
+            );
+
+    final cropPresets = ((_data?['availableCrops'] as List?)
+                ?.map((e) => e.toString())
+                .where((s) => s.isNotEmpty)
+                .toList() ??
+            kDefaultMapCropPresets)
+        .take(14)
+        .toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Controls Card
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: kHangyeolSurface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: kHangyeolBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: const [
+                  Icon(Icons.map_outlined, size: 18, color: kHangyeolPrimary),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '0단계 · 품목별 전국 주산지 지도 (KOSIS)',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                '전국 시도(연간 농작물재배면적)와 시군구(농림어업총조사) 통계로 주산지를 한눈에 비교하고 바로 1단계 발굴로 넘깁니다.',
+                style: TextStyle(fontSize: 12, color: kHangyeolMuted),
+              ),
+              if (!widget.kosisConfigured) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xfffff8e6),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xffe6cc8f)),
+                  ),
+                  child: const Text(
+                    '설정 탭에서 KOSIS 국가통계포털 OpenAPI 인증키를 등록하면 실데이터 주산지 지도를 조회할 수 있습니다.',
+                    style: TextStyle(fontSize: 12, color: Color(0xff705010)),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('map-crop-input'),
+                      controller: _cropCtrl,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _fetchData(),
+                      decoration: const InputDecoration(
+                        labelText: '조회 품목명',
+                        hintText: '예: 대파, 고추, 배추, 마늘, 딸기, 사과',
+                        fillColor: Colors.white,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    key: const Key('map-query-button'),
+                    onPressed: _loading ? null : () => _fetchData(),
+                    icon: _loading
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.search, size: 17),
+                    label: const Text('조회'),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    key: const Key('map-refresh-button'),
+                    tooltip: '캐시 무시 새로고침',
+                    onPressed: _loading ? null : () => _fetchData(forceRefresh: true),
+                    icon: const Icon(Icons.refresh, size: 20, color: kHangyeolPrimary),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final preset in cropPresets)
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: _cropCtrl.text.trim() == preset ? kHangyeolTint : Colors.white,
+                      side: BorderSide(
+                        color: _cropCtrl.text.trim() == preset ? kHangyeolPrimary : kHangyeolChipBorder,
+                      ),
+                      label: Text(
+                        preset,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: _cropCtrl.text.trim() == preset ? FontWeight.w700 : FontWeight.w500,
+                          color: _cropCtrl.text.trim() == preset ? kHangyeolPrimary : kHangyeolInk,
+                        ),
+                      ),
+                      onPressed: _loading
+                          ? null
+                          : () {
+                              _cropCtrl.text = preset;
+                              _fetchData();
+                            },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  hangyeolChoicePill(
+                    key: const Key('map-level-sido'),
+                    label: '시도별 (최신)',
+                    selected: _level == 'sido',
+                    onSelected: _loading
+                        ? null
+                        : (_) {
+                            if (_level == 'sido') return;
+                            setState(() {
+                              _level = 'sido';
+                              _sidoFilter = '전체';
+                              _selectedRegion = null;
+                            });
+                            _fetchData();
+                          },
+                  ),
+                  hangyeolChoicePill(
+                    key: const Key('map-level-sigungu'),
+                    label: '시군구별 (총조사)',
+                    selected: _level == 'sigungu',
+                    onSelected: _loading
+                        ? null
+                        : (_) {
+                            if (_level == 'sigungu') return;
+                            setState(() {
+                              _level = 'sigungu';
+                              _selectedRegion = null;
+                            });
+                            _fetchData();
+                          },
+                  ),
+                  const SizedBox(width: 6),
+                  hangyeolChoicePill(
+                    key: const Key('map-facility-all'),
+                    label: '전체',
+                    selected: _facility == 'all',
+                    unselectedBackground: Colors.white,
+                    onSelected: _loading
+                        ? null
+                        : (_) {
+                            setState(() => _facility = 'all');
+                            _fetchData();
+                          },
+                  ),
+                  hangyeolChoicePill(
+                    key: const Key('map-facility-open'),
+                    label: '노지',
+                    selected: _facility == 'open',
+                    unselectedBackground: Colors.white,
+                    onSelected: _loading
+                        ? null
+                        : (_) {
+                            setState(() => _facility = 'open');
+                            _fetchData();
+                          },
+                  ),
+                  hangyeolChoicePill(
+                    key: const Key('map-facility-greenhouse'),
+                    label: '시설',
+                    selected: _facility == 'greenhouse',
+                    unselectedBackground: Colors.white,
+                    onSelected: _loading
+                        ? null
+                        : (_) {
+                            setState(() => _facility = 'greenhouse');
+                            _fetchData();
+                          },
+                  ),
+                  const SizedBox(width: 6),
+                  hangyeolChoicePill(
+                    key: const Key('map-metric-area'),
+                    label: '재배면적(ha)',
+                    selected: _metric == 'area',
+                    unselectedBackground: Colors.white,
+                    onSelected: _loading
+                        ? null
+                        : (_) {
+                            setState(() => _metric = 'area');
+                            if (_data != null) _fetchData();
+                          },
+                  ),
+                  hangyeolChoicePill(
+                    key: const Key('map-metric-farms'),
+                    label: '농가수(가구)',
+                    selected: _metric == 'farms',
+                    unselectedBackground: Colors.white,
+                    onSelected: _loading
+                        ? null
+                        : (_) {
+                            setState(() => _metric = 'farms');
+                            if (_level == 'sido') {
+                              // 시도 연간 통계에는 농가수가 없는 경우가 많아 시군구 총조사로 자동 전환 안내 가능
+                              setState(() => _level = 'sigungu');
+                            }
+                            _fetchData();
+                          },
+                  ),
+                ],
+              ),
+              if (_level == 'sigungu') ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Text('시도 확대 필터:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolMuted)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: InputDecorator(
+                        decoration: const InputDecoration(
+                          fillColor: Colors.white,
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            key: const Key('map-sido-filter'),
+                            value: kSidoFilterOptions.contains(_sidoFilter) ? _sidoFilter : '전체',
+                            isExpanded: true,
+                            isDense: true,
+                            items: [
+                              for (final opt in kSidoFilterOptions)
+                                DropdownMenuItem(value: opt, child: Text(opt, style: const TextStyle(fontSize: 12.5))),
+                            ],
+                            onChanged: _loading
+                                ? null
+                                : (v) {
+                                    if (v == null) return;
+                                    setState(() {
+                                      _sidoFilter = v;
+                                      _selectedRegion = null;
+                                    });
+                                    _fetchData();
+                                  },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+
+        if (_assetError.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _errorBox(_assetError),
+        ],
+        if (_error.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _errorBox(_error),
+        ],
+        if (_data != null && (_data!['notice'] ?? '').toString().isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _infoBox((_data!['notice'] ?? '').toString()),
+        ],
+
+        const SizedBox(height: 10),
+
+        // 2. Responsive Map + Ranking Area
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 780;
+            final mapCard = _buildMapCard(
+              activeDataset: activeDataset,
+              valuesByRegion: valuesByRegion,
+              unitLabel: unitLabel,
+              decimals: decimals,
+              selectedItem: selectedItem,
+              useFarms: useFarms,
+            );
+            final rankingCard = _buildRankingCard(
+              items: items,
+              unitLabel: unitLabel,
+              decimals: decimals,
+              useFarms: useFarms,
+            );
+            if (isWide) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 6, child: mapCard),
+                  const SizedBox(width: 12),
+                  Expanded(flex: 5, child: rankingCard),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                mapCard,
+                const SizedBox(height: 10),
+                rankingCard,
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMapCard({
+    required KoreaMapDataset? activeDataset,
+    required Map<String, double> valuesByRegion,
+    required String unitLabel,
+    required int decimals,
+    required Map<String, dynamic>? selectedItem,
+    required bool useFarms,
+  }) {
+    final cropTitle = (_data?['cropItem'] ?? _cropCtrl.text.trim()).toString();
+    final yearStr = (_data?['year'] ?? '').toString();
+    final compareYear = (_data?['compareYear'] ?? '').toString();
+    final matchedLabels = (_data?['matchedLabels'] as List? ?? const []).map((e) => e.toString()).toList();
+    final totalNum = useFarms
+        ? ((_data?['totalFarms'] as num?)?.toDouble() ?? 0.0)
+        : ((_data?['totalAreaHa'] as num?)?.toDouble() ?? 0.0);
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: kHangyeolBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _data == null
+                          ? '대한민국 행정구역 지도'
+                          : '$cropTitle (${_level == 'sigungu' ? '시군구' : '시도'}${yearStr.isNotEmpty ? ' · $yearStr년' : ''})',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                    ),
+                    if (_data != null)
+                      Text(
+                        '합계 ${_formatNumber(totalNum, decimals: decimals)} $unitLabel'
+                        '${compareYear.isNotEmpty ? ' · 전년($compareYear) 대비 증감 포함' : ''}'
+                        '${matchedLabels.isNotEmpty ? ' · 항목: ${matchedLabels.join(', ')}' : ''}',
+                        style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
+                      ),
+                  ],
+                ),
+              ),
+              if (_level == 'sigungu' && _sidoFilter != '전체')
+                TextButton.icon(
+                  onPressed: _loading
+                      ? null
+                      : () {
+                          setState(() => _sidoFilter = '전체');
+                          _fetchData();
+                        },
+                  icon: const Icon(Icons.zoom_out_map, size: 16),
+                  label: const Text('전국'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          KoreaChoroplethMap(
+            dataset: activeDataset,
+            valuesByRegion: valuesByRegion,
+            selectedRegion: _selectedRegion,
+            focusSido: _level == 'sigungu' && _sidoFilter != '전체' ? _sidoFilter : null,
+            unitLabel: unitLabel,
+            metricDecimals: decimals,
+            height: 390,
+            onSelectRegion: (feat) {
+              if (feat == null) {
+                setState(() => _selectedRegion = null);
+                return;
+              }
+              final key = valuesByRegion.containsKey(feat.fullName)
+                  ? feat.fullName
+                  : (feat.parentCity.isNotEmpty && valuesByRegion.containsKey('${feat.sido} ${feat.parentCity}')
+                      ? '${feat.sido} ${feat.parentCity}'
+                      : feat.fullName);
+              setState(() => _selectedRegion = key);
+            },
+          ),
+          if (selectedItem != null) ...[
+            const SizedBox(height: 8),
+            _buildSelectedRegionDetail(selectedItem, unitLabel: unitLabel, useFarms: useFarms),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSelectedRegionDetail(
+    Map<String, dynamic> item, {
+    required String unitLabel,
+    required bool useFarms,
+  }) {
+    final regionKey = (item['regionKey'] ?? '').toString();
+    final sido = (item['sido'] ?? '').toString();
+    final mainVal = useFarms
+        ? ((item['farms'] as num?)?.toDouble() ?? 0.0)
+        : ((item['areaHa'] as num?)?.toDouble() ?? 0.0);
+    final sharePct = (item['sharePct'] as num?)?.toDouble() ?? 0.0;
+    final yoyPct = (item['yoyPct'] as num?)?.toDouble();
+    final openHa = (item['openAreaHa'] as num?)?.toDouble() ?? 0.0;
+    final ghHa = (item['greenhouseAreaHa'] as num?)?.toDouble() ?? 0.0;
+    final subtitleParts = <String>[
+      if (!useFarms && (openHa > 0 || ghHa > 0))
+        '노지 ${_formatNumber(openHa)} ha / 시설 ${_formatNumber(ghHa)} ha',
+      if ((item['farms'] as num?) != null && (item['farms'] as num) > 0 && !useFarms)
+        '농가 ${_formatNumber((item['farms'] as num).toDouble())}가구',
+      if (yoyPct != null)
+        '전기 대비 ${yoyPct >= 0 ? '▲' : '▼'}${yoyPct.abs().toStringAsFixed(1)}%',
+    ];
+
+    return Container(
+      key: const Key('map-selected-detail'),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: kHangyeolTint,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: kHangyeolChipBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '$regionKey · ${_formatNumber(mainVal)} $unitLabel (${sharePct.toStringAsFixed(1)}%)',
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+          ),
+          if (subtitleParts.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              subtitleParts.join(' · '),
+              style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            alignment: WrapAlignment.end,
+            children: [
+              if (_level == 'sido' && sido.isNotEmpty)
+                OutlinedButton(
+                  key: const Key('map-drilldown-button'),
+                  onPressed: _loading ? null : () => _drilldownToSigungu(sido),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  ),
+                  child: const Text('시군구 보기', style: TextStyle(fontSize: 12)),
+                ),
+              FilledButton(
+                key: const Key('map-transfer-selected-button'),
+                onPressed: () {
+                  final crop = (_data?['cropItem'] ?? _cropCtrl.text.trim()).toString();
+                  widget.onTransferToStage1(regionKey, crop);
+                },
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                ),
+                child: const Text('1단계 발굴', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRankingCard({
+    required List<Map<String, dynamic>> items,
+    required String unitLabel,
+    required int decimals,
+    required bool useFarms,
+  }) {
+    final topVal = items.isEmpty
+        ? 1.0
+        : math.max(
+            1.0,
+            useFarms
+                ? ((items.first['farms'] as num?)?.toDouble() ?? 1.0)
+                : ((items.first['areaHa'] as num?)?.toDouble() ?? 1.0),
+          );
+    final visibleItems = _showAllRows ? items : items.take(15).toList();
+    final sources = (_data?['sources'] as List? ?? const [])
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: kHangyeolBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '주산지 순위 (${items.length}곳)',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                ),
+              ),
+              if (items.length > 15)
+                TextButton(
+                  onPressed: () => setState(() => _showAllRows = !_showAllRows),
+                  child: Text(_showAllRows ? '상위 15개만' : '전체 ${items.length}개'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 28),
+              child: Center(
+                child: Text(
+                  _loading
+                      ? 'KOSIS 통계를 조회하는 중입니다...'
+                      : (_data == null ? '품목을 입력하고 조회를 누르세요.' : '조건에 맞는 지역 통계가 없습니다.'),
+                  style: const TextStyle(fontSize: 12.5, color: kHangyeolSubtle),
+                ),
+              ),
+            )
+          else
+            for (var idx = 0; idx < visibleItems.length; idx++)
+              _buildRankingRow(
+                rank: idx + 1,
+                item: visibleItems[idx],
+                topVal: topVal,
+                unitLabel: unitLabel,
+                decimals: decimals,
+                useFarms: useFarms,
+              ),
+          if (sources.isNotEmpty) ...[
+            const Divider(height: 16),
+            for (final s in sources)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: Text(
+                  '출처: 통계청 KOSIS ${(s['tableName'] ?? '').toString()} (${(s['tblId'] ?? '').toString()}, ${(s['year'] ?? '').toString()}년)',
+                  style: const TextStyle(fontSize: 10.5, color: kHangyeolSubtle),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRankingRow({
+    required int rank,
+    required Map<String, dynamic> item,
+    required double topVal,
+    required String unitLabel,
+    required int decimals,
+    required bool useFarms,
+  }) {
+    final regionKey = (item['regionKey'] ?? '').toString();
+    final sido = (item['sido'] ?? '').toString();
+    final sigungu = (item['sigungu'] ?? '').toString();
+    final val = useFarms
+        ? ((item['farms'] as num?)?.toDouble() ?? 0.0)
+        : ((item['areaHa'] as num?)?.toDouble() ?? 0.0);
+    final sharePct = (item['sharePct'] as num?)?.toDouble() ?? 0.0;
+    final yoyPct = (item['yoyPct'] as num?)?.toDouble();
+    final ratio = (val / topVal).clamp(0.0, 1.0);
+    final selected = regionKey == _selectedRegion;
+
+    return InkWell(
+      key: Key('map-rank-row-$rank'),
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => setState(() => _selectedRegion = regionKey),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? kHangyeolTint : kHangyeolCanvas,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: selected ? kHangyeolPrimary : kHangyeolDivider),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                SizedBox(
+                  width: 24,
+                  child: Text(
+                    '$rank',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: rank <= 3 ? kHangyeolPrimary : kHangyeolSubtle,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    _level == 'sigungu' && sigungu.isNotEmpty
+                        ? (_sidoFilter == '전체' ? '${_shortSidoLabel(sido)} $sigungu' : sigungu)
+                        : regionKey,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '${_formatNumber(val, decimals: decimals)} $unitLabel',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                ),
+              ],
+            ),
+            const SizedBox(height: 5),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 5,
+                backgroundColor: kHangyeolSurface,
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  rank <= 3 ? kHangyeolPrimary : const Color(0xff5eb385),
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Row(
+              children: [
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      text: '비중 ${sharePct.toStringAsFixed(1)}%',
+                      style: const TextStyle(fontSize: 11, color: kHangyeolMuted),
+                      children: [
+                        if (yoyPct != null)
+                          TextSpan(
+                            text: ' · ${yoyPct >= 0 ? '▲' : '▼'}${yoyPct.abs().toStringAsFixed(1)}%',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: yoyPct >= 0 ? const Color(0xff1e7b47) : const Color(0xffb53838),
+                            ),
+                          ),
+                      ],
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (_level == 'sido' && sido.isNotEmpty)
+                  TextButton(
+                    key: Key('map-row-sigungu-$rank'),
+                    onPressed: _loading ? null : () => _drilldownToSigungu(sido),
+                    style: TextButton.styleFrom(
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text('시군구', style: TextStyle(fontSize: 11.5)),
+                  ),
+                TextButton(
+                  key: Key('map-row-transfer-$rank'),
+                  onPressed: () {
+                    final crop = (_data?['cropItem'] ?? _cropCtrl.text.trim()).toString();
+                    widget.onTransferToStage1(regionKey, crop);
+                  },
+                  style: TextButton.styleFrom(
+                    minimumSize: Size.zero,
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('발굴', style: TextStyle(fontSize: 11.5)),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _errorBox(String message) => Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: const Color(0xfffdecec),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xffe5b8b8)),
+        ),
+        child: Text(message, style: const TextStyle(fontSize: 12, color: Color(0xff8a1f1f))),
+      );
+
+  Widget _infoBox(String message) => Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: const Color(0xfffff8e6),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xffe6cc8f)),
+        ),
+        child: Text(message, style: const TextStyle(fontSize: 12, color: Color(0xff705010))),
+      );
+}

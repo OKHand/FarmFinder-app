@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../ui/hangyeol_theme.dart';
 import 'client.dart';
 import 'farm_finder_history_store.dart';
+import 'farm_finder_production_map.dart';
 import 'farm_finder_queue.dart';
 
 class FarmFinderPage extends StatefulWidget {
@@ -361,6 +362,19 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         );
       }
     });
+  }
+
+  void _transferMapRegionToStage1(String region, String cropItem) {
+    if (!mounted) return;
+    setState(() {
+      _regionCtrl.text = region.trim();
+      if (cropItem.trim().isNotEmpty) {
+        _cropCtrl.text = cropItem.trim();
+      }
+      _stage = 0;
+      _error = '';
+    });
+    _scrollToInputForm();
   }
 
   void _selectQueueItem(FarmFinderQueueItem item) {
@@ -1597,6 +1611,23 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                           style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
                         ),
                       ),
+                      IconButton(
+                        key: const Key('ff-queue-sync-remote'),
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        padding: EdgeInsets.zero,
+                        tooltip: '다른 기기 검색 기록 동기화',
+                        onPressed: _queue.isRemoteSyncing
+                            ? null
+                            : () => unawaited(_queue.syncFromRemote(force: true)),
+                        icon: _queue.isRemoteSyncing
+                            ? const SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.sync, size: 18, color: kHangyeolMuted),
+                      ),
                       if (_queue.finishedCount > 0)
                         TextButton(
                           key: const Key('ff-queue-clear-done'),
@@ -2607,7 +2638,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
+          constraints: BoxConstraints(maxWidth: _stage == 2 ? 980 : 720),
           child: ListView(
             controller: _scrollCtrl,
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 48),
@@ -2625,6 +2656,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 runSpacing: 6,
                 children: [
                   hangyeolChoicePill(
+                    key: const Key('farmfinder-stage-map'),
+                    label: '0단계 · 주산지 지도',
+                    selected: _stage == 2,
+                    onSelected: (_) => setState(() => _stage = 2),
+                  ),
+                  hangyeolChoicePill(
                     key: const Key('farmfinder-stage-discover'),
                     label: '1단계 · 주산지 발굴',
                     selected: _stage == 0,
@@ -2638,7 +2675,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                   ),
                 ],
               ),
-              if (!widget.canWrite) ...[
+              if (!widget.canWrite && _stage != 2) ...[
                 const SizedBox(height: 8),
                 Card(
                   color: kHangyeolSurface,
@@ -2651,7 +2688,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                   ),
                 ),
               ],
-              if (_config != null && envStatus['gemini'] != true) ...[
+              if (_config != null && envStatus['gemini'] != true && _stage != 2) ...[
                 const SizedBox(height: 8),
                 Card(
                   color: const Color(0xfffff8e1),
@@ -2677,7 +2714,15 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 _buildQueueSection(),
               ],
               const SizedBox(height: 8),
-              _stage == 0 ? _buildStage1() : _buildStage2(),
+              _stage == 2
+                  ? FarmFinderProductionMapPanel(
+                      client: widget.client,
+                      kosisConfigured: envStatus['kosis'] == true,
+                      canWrite: widget.canWrite,
+                      onAuthError: _fail,
+                      onTransferToStage1: _transferMapRegionToStage1,
+                    )
+                  : (_stage == 0 ? _buildStage1() : _buildStage2()),
             ],
           ),
         ),

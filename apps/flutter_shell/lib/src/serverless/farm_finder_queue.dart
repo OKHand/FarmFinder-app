@@ -152,6 +152,7 @@ class FarmFinderQueueController extends ChangeNotifier {
     this.recoveryPollInterval = const Duration(seconds: 2),
     this.maxRecoveryPolls = 30,
     this.maxStoredItems = 25,
+    this.enableRemoteSync = true,
     BackgroundSearchKeepAlive? keepAlive,
     FarmFinderHistoryStore? historyStore,
   })  : _keepAlive = keepAlive ?? const AndroidBackgroundSearchKeepAlive(),
@@ -169,6 +170,7 @@ class FarmFinderQueueController extends ChangeNotifier {
   final Duration recoveryPollInterval;
   final int maxRecoveryPolls;
   final int maxStoredItems;
+  final bool enableRemoteSync;
   final BackgroundSearchKeepAlive _keepAlive;
   final FarmFinderHistoryStore? _historyStore;
 
@@ -183,7 +185,10 @@ class FarmFinderQueueController extends ChangeNotifier {
   final List<FarmFinderQueueItem> _items = [];
   final Set<String> _retryingAnalysisIds = {};
   Future<void> _persistChain = Future<void>.value();
+  Future<void> _syncChain = Future<void>.value();
   bool _historyRestored = false;
+  bool _remoteSyncing = false;
+  DateTime? _lastRemoteSyncAt;
   int _seq = 0;
   int _activeRunToken = 0;
   bool _draining = false;
@@ -221,6 +226,8 @@ class FarmFinderQueueController extends ChangeNotifier {
 
   bool get historyRestored => _historyRestored;
 
+  bool get isRemoteSyncing => _remoteSyncing;
+
   bool isRetryingAnalysis(String id) => _retryingAnalysisIds.contains(id);
 
   int get pendingAnalysisCount =>
@@ -253,6 +260,8 @@ class FarmFinderQueueController extends ChangeNotifier {
 
   Future<void> flushHistory() => _persistChain;
 
+  Future<void> flushRemoteSync() => _syncChain;
+
   String _nextJobId(FarmFinderJobType type) {
     final prefix = type == FarmFinderJobType.discover ? 'd' : 't';
     return '${prefix}_${DateTime.now().millisecondsSinceEpoch}_${++_seq}';
@@ -276,78 +285,249 @@ class FarmFinderQueueController extends ChangeNotifier {
     });
   }
 
+  void _scheduleRemoteUpsert(List<FarmFinderQueueItem> items) {
+    if (!enableRemoteSync || _disposed || client.token == null || items.isEmpty) {
+      return;
+    }
+    final payload = items.map((e) => e.toJson()).toList();
+    _syncChain = _syncChain.then((_) async {
+      if (_disposed || client.token == null) return;
+      try {
+        await client.call(
+          'farmfinder.history.upsert',
+          params: payload.length == 1 ? {'item': payload.first} : {'items': payload},
+        );
+      } catch (_) {
+        // Cross-device sync is best-effort; never interrupt active searches.
+      }
+    });
+  }
+
+  void _scheduleRemoteDelete(List<String> ids) {
+    if (!enableRemoteSync || _disposed || client.token == null || ids.isEmpty) {
+      return;
+    }
+    final cleanIds = ids.where((e) => e.trim().isNotEmpty).toList();
+    if (cleanIds.isEmpty) return;
+    _syncChain = _syncChain.then((_) async {
+      if (_disposed || client.token == null) return;
+      try {
+        await client.call(
+          'farmfinder.history.delete',
+          params: cleanIds.length == 1 ? {'id': cleanIds.first} : {'ids': cleanIds},
+        );
+      } catch (_) {
+        // Best-effort remote deletion.
+      }
+    });
+  }
+
+  bool _shouldPreferRemote(
+    FarmFinderQueueItem local,
+    FarmFinderQueueItem remote,
+  ) {
+    if (local.status == FarmFinderJobStatus.running) return false;
+    if (local.isPendingAnalysis &&
+        remote.status == FarmFinderJobStatus.done &&
+        !remote.isPendingAnalysis) {
+      return true;
+    }
+    final localTime = local.finishedAt ?? local.startedAt ?? local.createdAt;
+    final remoteTime = remote.finishedAt ?? remote.startedAt ?? remote.createdAt;
+    if (remoteTime.isAfter(localTime)) return true;
+    if (local.result == null && remote.result != null) return true;
+    return false;
+  }
+
+  Future<void> syncFromRemote({bool force = false}) async {
+    if (!enableRemoteSync || _disposed || client.token == null) return;
+    if (_remoteSyncing) return;
+    if (!force &&
+        _lastRemoteSyncAt != null &&
+        DateTime.now().difference(_lastRemoteSyncAt!) <
+            const Duration(seconds: 30)) {
+      return;
+    }
+    _remoteSyncing = true;
+    _safeNotify();
+    try {
+      final res = await client.call(
+        'farmfinder.history.list',
+        params: {'limit': maxStoredItems},
+      );
+      if (_disposed) return;
+      _lastRemoteSyncAt = DateTime.now();
+
+      final deletedIds = (res['deletedIds'] is List)
+          ? (res['deletedIds'] as List)
+              .map((e) => '$e'.trim())
+              .where((e) => e.isNotEmpty)
+              .toSet()
+          : <String>{};
+      final rawRemote = (res['items'] is List) ? res['items'] as List : const [];
+
+      var changed = false;
+      if (deletedIds.isNotEmpty) {
+        final before = _items.length;
+        _items.removeWhere(
+          (it) =>
+              deletedIds.contains(it.id) &&
+              it.status != FarmFinderJobStatus.running &&
+              !_retryingAnalysisIds.contains(it.id),
+        );
+        if (_items.length != before) changed = true;
+      }
+
+      final remoteIds = <String>{};
+      final indexById = <String, int>{
+        for (var i = 0; i < _items.length; i++) _items[i].id: i,
+      };
+
+      for (final raw in rawRemote) {
+        if (raw is! Map) continue;
+        final remoteItem =
+            FarmFinderQueueItem.fromJson(Map<String, dynamic>.from(raw));
+        if (remoteItem == null) continue;
+        remoteIds.add(remoteItem.id);
+        final existingIdx = indexById[remoteItem.id];
+        if (existingIdx == null) {
+          if (remoteItem.status == FarmFinderJobStatus.running ||
+              remoteItem.status == FarmFinderJobStatus.queued) {
+            remoteItem.status = FarmFinderJobStatus.cancelled;
+            remoteItem.errorMessage = '다른 기기에서 진행 중 중단됨';
+          }
+          _items.add(remoteItem);
+          indexById[remoteItem.id] = _items.length - 1;
+          changed = true;
+        } else if (_shouldPreferRemote(_items[existingIdx], remoteItem)) {
+          _items[existingIdx] = remoteItem;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        _items.sort((a, b) {
+          final cmp = a.createdAt.compareTo(b.createdAt);
+          return cmp != 0 ? cmp : a.id.compareTo(b.id);
+        });
+        if (_items.length > maxStoredItems) {
+          final keep = _items.length - maxStoredItems;
+          var removed = 0;
+          _items.removeWhere((it) {
+            if (removed >= keep) return false;
+            if (it.status == FarmFinderJobStatus.running) return false;
+            removed++;
+            return true;
+          });
+        }
+        _safeNotify();
+        _schedulePersist();
+      }
+
+      // Upload local finished items that do not yet exist on server
+      final missingLocal = _items
+          .where(
+            (it) =>
+                !remoteIds.contains(it.id) &&
+                !deletedIds.contains(it.id) &&
+                (it.status == FarmFinderJobStatus.done ||
+                    it.status == FarmFinderJobStatus.error ||
+                    it.status == FarmFinderJobStatus.cancelled),
+          )
+          .toList();
+      if (missingLocal.isNotEmpty) {
+        _scheduleRemoteUpsert(missingLocal);
+      }
+    } catch (_) {
+      // Offline or older server without history endpoints: fail silently.
+    } finally {
+      _remoteSyncing = false;
+      _safeNotify();
+    }
+  }
+
   Future<void> restoreHistory() async {
-    final store = _historyStore;
-    if (store == null || _historyRestored || _disposed) {
+    if (_historyRestored || _disposed) {
       _historyRestored = true;
       return;
     }
     _historyRestored = true;
-    List<Map<String, dynamic>> rawItems;
-    try {
-      rawItems = await store.load();
-    } catch (_) {
-      return;
+    final store = _historyStore;
+    List<Map<String, dynamic>> rawItems = const [];
+    if (store != null) {
+      try {
+        rawItems = await store.load();
+      } catch (_) {
+        rawItems = const [];
+      }
     }
-    if (_disposed || rawItems.isEmpty) return;
+    if (_disposed) return;
 
-    final existingIds = _items.map((e) => e.id).toSet();
-    final restored = <FarmFinderQueueItem>[];
-    var changed = false;
+    if (rawItems.isNotEmpty) {
+      final existingIds = _items.map((e) => e.id).toSet();
+      final restored = <FarmFinderQueueItem>[];
+      var changed = false;
 
-    for (final raw in rawItems) {
-      final item = FarmFinderQueueItem.fromJson(raw);
-      if (item == null || existingIds.contains(item.id)) continue;
-      existingIds.add(item.id);
-      if (item.status == FarmFinderJobStatus.running) {
-        // 앱이 종료되기 직전 실행 중이던 검색은 서버에서 완료되었는지 1회 확인
-        changed = true;
-        final jobId = '${item.params['jobId'] ?? item.id}'.trim();
-        Map<String, dynamic>? recovered;
-        if (jobId.isNotEmpty && client.token != null) {
-          try {
-            final prog = await client.call(
-              'farmfinder.progress',
-              params: {'jobId': jobId, 'includeResult': true},
-            );
-            if (_disposed) return;
-            if (prog['finalResult'] is Map) {
-              recovered = Map<String, dynamic>.from(prog['finalResult'] as Map);
-            } else if (prog['partialResult'] is Map) {
-              recovered =
-                  Map<String, dynamic>.from(prog['partialResult'] as Map);
-            }
-          } catch (_) {}
-        }
-        if (recovered != null) {
-          item.status = FarmFinderJobStatus.done;
-          item.result = recovered;
-          item.finishedAt ??= DateTime.now();
-          item.errorMessage = '';
-        } else {
+      for (final raw in rawItems) {
+        final item = FarmFinderQueueItem.fromJson(raw);
+        if (item == null || existingIds.contains(item.id)) continue;
+        existingIds.add(item.id);
+        if (item.status == FarmFinderJobStatus.running) {
+          // 앱이 종료되기 직전 실행 중이던 검색은 서버에서 완료되었는지 1회 확인
+          changed = true;
+          final jobId = '${item.params['jobId'] ?? item.id}'.trim();
+          Map<String, dynamic>? recovered;
+          if (jobId.isNotEmpty && client.token != null) {
+            try {
+              final prog = await client.call(
+                'farmfinder.progress',
+                params: {'jobId': jobId, 'includeResult': true},
+              );
+              if (_disposed) return;
+              if (prog['finalResult'] is Map) {
+                recovered = Map<String, dynamic>.from(prog['finalResult'] as Map);
+              } else if (prog['partialResult'] is Map) {
+                recovered =
+                    Map<String, dynamic>.from(prog['partialResult'] as Map);
+              }
+            } catch (_) {}
+          }
+          if (recovered != null) {
+            item.status = FarmFinderJobStatus.done;
+            item.result = recovered;
+            item.finishedAt ??= DateTime.now();
+            item.errorMessage = '';
+          } else {
+            item.status = FarmFinderJobStatus.cancelled;
+            item.finishedAt ??= DateTime.now();
+            item.errorMessage = '앱 종료로 중단됨 · 다시 시도할 수 있습니다';
+          }
+        } else if (item.status == FarmFinderJobStatus.queued) {
+          changed = true;
           item.status = FarmFinderJobStatus.cancelled;
           item.finishedAt ??= DateTime.now();
-          item.errorMessage = '앱 종료로 중단됨 · 다시 시도할 수 있습니다';
+          item.errorMessage = '앱 종료로 대기 중단됨 · 다시 시도할 수 있습니다';
         }
-      } else if (item.status == FarmFinderJobStatus.queued) {
-        changed = true;
-        item.status = FarmFinderJobStatus.cancelled;
-        item.finishedAt ??= DateTime.now();
-        item.errorMessage = '앱 종료로 대기 중단됨 · 다시 시도할 수 있습니다';
+        restored.add(item);
       }
-      restored.add(item);
+
+      if (_disposed) return;
+      if (restored.isNotEmpty) {
+        _seq += restored.length;
+        _items.insertAll(0, restored);
+        if (_items.length > maxStoredItems) {
+          _items.removeRange(0, _items.length - maxStoredItems);
+          changed = true;
+        }
+        _safeNotify();
+        if (changed) {
+          _schedulePersist();
+        }
+      }
     }
 
-    if (_disposed || restored.isEmpty) return;
-    _seq += restored.length;
-    _items.insertAll(0, restored);
-    if (_items.length > maxStoredItems) {
-      _items.removeRange(0, _items.length - maxStoredItems);
-      changed = true;
-    }
-    _safeNotify();
-    if (changed) {
-      _schedulePersist();
+    if (enableRemoteSync && client.token != null && !_disposed) {
+      await syncFromRemote(force: true);
     }
   }
 
@@ -373,6 +553,7 @@ class FarmFinderQueueController extends ChangeNotifier {
       item.finishedAt = DateTime.now();
       _safeNotify();
       _schedulePersist();
+      _scheduleRemoteUpsert([item]);
       onItemCompleted?.call(item, true);
       return true;
     } on PlatformAuthFailure catch (e) {
@@ -383,6 +564,7 @@ class FarmFinderQueueController extends ChangeNotifier {
         nextRes['notice'] = e.message;
         item.result = nextRes;
         _schedulePersist();
+        _scheduleRemoteUpsert([item]);
       }
       onItemFailed?.call(item, e);
       if (_authErrorCodes.contains(e.code)) {
@@ -440,21 +622,24 @@ class FarmFinderQueueController extends ChangeNotifier {
     _items.removeAt(idx);
     _safeNotify();
     _schedulePersist();
+    _scheduleRemoteDelete([id]);
     return true;
   }
 
   void clearFinished() {
-    final before = _items.length;
-    _items.removeWhere(
-      (it) =>
-          !_retryingAnalysisIds.contains(it.id) &&
+    final removedIds = <String>[];
+    _items.removeWhere((it) {
+      final shouldRemove = !_retryingAnalysisIds.contains(it.id) &&
           (it.status == FarmFinderJobStatus.done ||
               it.status == FarmFinderJobStatus.error ||
-              it.status == FarmFinderJobStatus.cancelled),
-    );
-    if (_items.length != before) {
+              it.status == FarmFinderJobStatus.cancelled);
+      if (shouldRemove) removedIds.add(it.id);
+      return shouldRemove;
+    });
+    if (removedIds.isNotEmpty) {
       _safeNotify();
       _schedulePersist();
+      _scheduleRemoteDelete(removedIds);
     }
   }
 
@@ -475,6 +660,7 @@ class FarmFinderQueueController extends ChangeNotifier {
     }
     _safeNotify();
     _schedulePersist();
+    _scheduleRemoteUpsert([current]);
     return true;
   }
 
@@ -540,6 +726,8 @@ class FarmFinderQueueController extends ChangeNotifier {
     final running = runningItem;
     if (running != null && !_disposed) {
       unawaited(_pollServerProgress(running, _activeRunToken));
+    } else if (!_disposed && enableRemoteSync && client.token != null) {
+      unawaited(syncFromRemote());
     }
   }
 
@@ -950,6 +1138,7 @@ class FarmFinderQueueController extends ChangeNotifier {
           final wasFollowed = _followJobId == next.id;
           _safeNotify();
           _schedulePersist();
+          _scheduleRemoteUpsert([next]);
           onItemCompleted?.call(next, wasFollowed);
         } on _JobSkippedSignal {
           // skipCurrent() 이미 상태/사유/_lastWasSkipped 갱신 완료
@@ -966,6 +1155,7 @@ class FarmFinderQueueController extends ChangeNotifier {
               e is PlatformAuthFailure ? e.message : '요청을 처리하지 못했습니다.';
           _safeNotify();
           _schedulePersist();
+          _scheduleRemoteUpsert([next]);
           onItemFailed?.call(next, e);
           if (e is PlatformAuthFailure && _authErrorCodes.contains(e.code)) {
             await onAuthError(e);

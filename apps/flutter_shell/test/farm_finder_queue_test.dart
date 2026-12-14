@@ -672,6 +672,130 @@ void main() {
     expect(queue2.items[0].result?['retriedAnalyze'], isTrue);
     expect(queue2.items[0].result?['summary'], '웹 검색 0회 재분석 완료');
   });
+
+  test('cross-device remote sync upserts, pulls on second device, and propagates deletions', () async {
+    final serverActive = <String, Map<String, dynamic>>{};
+    final serverDeleted = <String>{};
+
+    Future<Map<String, dynamic>> handleServer(
+      String action,
+      Map<String, dynamic>? params,
+    ) async {
+      if (action == 'farmfinder.trace') {
+        return {
+          'summary': '오감 영농조합법인 추적 완료',
+          'candidates': [
+            {
+              'farmName': '오감 영농조합법인',
+              'roadAddress': '강원특별자치도 평창군 진부면 진부중앙로 183',
+              'phone': '033-335-0000',
+              'confidenceScore': 88,
+            },
+          ],
+        };
+      }
+      if (action == 'farmfinder.history.upsert') {
+        final rawList = <Map<String, dynamic>>[];
+        if (params?['item'] is Map) {
+          rawList.add(Map<String, dynamic>.from(params!['item'] as Map));
+        }
+        if (params?['items'] is List) {
+          for (final e in params!['items'] as List) {
+            if (e is Map) rawList.add(Map<String, dynamic>.from(e));
+          }
+        }
+        for (final it in rawList) {
+          final id = '${it['id'] ?? ''}';
+          if (id.isNotEmpty) {
+            serverActive[id] = it;
+            serverDeleted.remove(id);
+          }
+        }
+        return {'ok': true, 'upserted': rawList.length};
+      }
+      if (action == 'farmfinder.history.delete') {
+        final ids = <String>[];
+        if (params?['id'] != null) ids.add('${params!['id']}');
+        if (params?['ids'] is List) {
+          ids.addAll((params!['ids'] as List).map((e) => '$e'));
+        }
+        for (final id in ids) {
+          serverActive.remove(id);
+          serverDeleted.add(id);
+        }
+        return {'ok': true, 'deleted': ids.length};
+      }
+      if (action == 'farmfinder.history.list') {
+        return {
+          'ok': true,
+          'items': serverActive.values.toList(),
+          'deletedIds': serverDeleted.toList(),
+        };
+      }
+      return {};
+    }
+
+    // Device A: runs a search and completes
+    final clientA = _QueueTestClient()
+      ..token = 'a' * 64
+      ..handler = handleServer;
+    addTearDown(clientA.close);
+    final queueA = FarmFinderQueueController(
+      client: clientA,
+      onAuthError: (_) async {},
+      cooldown: Duration.zero,
+      skipCooldown: Duration.zero,
+      pollInterval: const Duration(hours: 1),
+      tickInterval: const Duration(hours: 1),
+      historyStore: MemoryFarmFinderHistoryStore(),
+    );
+    addTearDown(queueA.dispose);
+
+    final doneA = Completer<void>();
+    final itemA = queueA.enqueue(
+      type: FarmFinderJobType.trace,
+      title: '강원 평창 · 오감 영농조합법인',
+      params: {'region': '강원 평창', 'farmName': '오감 영농조합법인'},
+    );
+    queueA.addListener(() {
+      if (itemA.status == FarmFinderJobStatus.done && !doneA.isCompleted) {
+        doneA.complete();
+      }
+    });
+    await doneA.future;
+    await queueA.flushRemoteSync();
+    expect(serverActive.containsKey(itemA.id), isTrue);
+
+    // Device B (empty local store): restores history from server
+    final clientB = _QueueTestClient()
+      ..token = 'b' * 64
+      ..handler = handleServer;
+    addTearDown(clientB.close);
+    final storeB = MemoryFarmFinderHistoryStore();
+    final queueB = FarmFinderQueueController(
+      client: clientB,
+      onAuthError: (_) async {},
+      cooldown: Duration.zero,
+      skipCooldown: Duration.zero,
+      pollInterval: const Duration(hours: 1),
+      tickInterval: const Duration(hours: 1),
+      historyStore: storeB,
+    );
+    addTearDown(queueB.dispose);
+
+    await queueB.restoreHistory();
+    expect(queueB.items.length, 1);
+    expect(queueB.items.first.id, itemA.id);
+    expect(queueB.items.first.title, '강원 평창 · 오감 영농조합법인');
+
+    // Device A deletes the item -> Device B syncs and removes it
+    expect(queueA.removeItem(itemA.id), isTrue);
+    await queueA.flushRemoteSync();
+    expect(serverDeleted.contains(itemA.id), isTrue);
+
+    await queueB.syncFromRemote(force: true);
+    expect(queueB.items, isEmpty);
+  });
 }
 
 class _FakeKeepAlive implements BackgroundSearchKeepAlive {

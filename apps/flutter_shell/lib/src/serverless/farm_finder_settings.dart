@@ -43,6 +43,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _firecrawlCtrl = TextEditingController();
   final _gapCtrl = TextEditingController();
   final _jusoCtrl = TextEditingController();
+  final _kosisCtrl = TextEditingController();
 
   Map<String, dynamic>? _config;
   Map<String, dynamic>? _logAnalysis;
@@ -62,6 +63,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   bool _clearFirecrawl = false;
   bool _clearGap = false;
   bool _clearJuso = false;
+  bool _clearKosis = false;
   bool _clearWebhook = false;
   bool _clearSearxng = false;
   String _error = '';
@@ -96,6 +98,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     _firecrawlCtrl.dispose();
     _gapCtrl.dispose();
     _jusoCtrl.dispose();
+    _kosisCtrl.dispose();
     super.dispose();
   }
 
@@ -178,6 +181,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
         if (_clearFirecrawl) 'clearFirecrawl': true else if (_firecrawlCtrl.text.trim().isNotEmpty) 'firecrawlApiKey': _firecrawlCtrl.text.trim(),
         if (_clearGap) 'clearGap': true else if (_gapCtrl.text.trim().isNotEmpty) 'dataGoKrApiKey': _gapCtrl.text.trim(),
         if (_clearJuso) 'clearJuso': true else if (_jusoCtrl.text.trim().isNotEmpty) 'jusoApiKey': _jusoCtrl.text.trim(),
+        if (_clearKosis) 'clearKosis': true else if (_kosisCtrl.text.trim().isNotEmpty) 'kosisApiKey': _kosisCtrl.text.trim(),
       };
       final next = await widget.client.call('farmfinder.configure', params: params);
       if (!mounted) return;
@@ -192,6 +196,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _firecrawlCtrl.clear();
       _gapCtrl.clear();
       _jusoCtrl.clear();
+      _kosisCtrl.clear();
       _clearGemini = false;
       _clearGroq = false;
       _clearOpenrouter = false;
@@ -201,6 +206,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _clearFirecrawl = false;
       _clearGap = false;
       _clearJuso = false;
+      _clearKosis = false;
       _clearWebhook = false;
       _clearSearxng = false;
       _applyConfig(next);
@@ -222,7 +228,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     });
     try {
       final res = await widget.client.call('farmfinder.diagnose', params: {
-        'keys': ['gemini', 'groq', 'openrouter', 'tavily', 'firecrawl', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'atfis', 'juso', 'sheets'],
+        'keys': ['gemini', 'groq', 'openrouter', 'tavily', 'firecrawl', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'atfis', 'enviagro', 'kosis', 'juso', 'sheets'],
       });
       if (!mounted) return;
       setState(() {
@@ -640,6 +646,8 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                     _statusBadge('Serper', envStatus['serper'] == true),
                     _statusBadge('GAP', envStatus['gap'] == true),
                     _statusBadge('aT FIS', (envStatus['atfis'] as bool?) ?? true),
+                    _statusBadge('친환경인증', (envStatus['enviagro'] as bool?) ?? true),
+                    _statusBadge('KOSIS 통계', envStatus['kosis'] == true),
                     _statusBadge('도로명주소', envStatus['juso'] == true),
                     _statusBadge('시트 웹훅', envStatus['sheets'] == true),
                   ],
@@ -830,6 +838,21 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   configured: envStatus['gap'] == true,
                   clearFlag: _clearGap,
                   onClearChanged: (v) => _clearGap = v,
+                ),
+                const SizedBox(height: 10),
+                _secretField(
+                  controller: _kosisCtrl,
+                  label: 'KOSIS 국가통계포털 OpenAPI 인증키 (FF_KOSIS_API_KEY)',
+                  configured: envStatus['kosis'] == true,
+                  clearFlag: _clearKosis,
+                  onClearChanged: (v) => _clearKosis = v,
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    '0단계 주산지 지도(통계청 재배면적·농가수) 조회에 사용',
+                    style: TextStyle(fontSize: 11.5, color: kHangyeolSubtle),
+                  ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
