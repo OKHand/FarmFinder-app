@@ -867,6 +867,27 @@ void main() {
           },
         };
       }
+      if (action == 'farmfinder.dailyReport') {
+        return {
+          'updatedAt': '2026-12-14 07:18:40',
+          'scheduleLabel': '한국 시간 · 매일 07시대',
+          'summary': {'traces': 54, 'pending': 15, 'partial': 0, 'overall': 27, 'individual': 2, 'orphan': 0},
+          'latestGrades': [
+            {'label': '검색 전체 · 미발견', 'count': 16},
+          ],
+          'recheckSummary': [
+            {'label': '새로 발견', 'count': 1},
+          ],
+          'nextChecks': ['분석 대기 기록은 재분석 완료 여부를 확인하세요.'],
+          'versions': [
+            {'label': 'ff-algo-2.0 · 2단계 · 검색', 'runs': 5, 'pending': 0, 'partial': 0, 'medianSec': '24.5', 'avgCalls': '3.2', 'callCount': 5},
+          ],
+          'delays': [
+            {'label': 'split_analyze', 'count': 8},
+          ],
+          'colabUrl': 'https://colab.research.google.com/drive/1eRQAvxMvR518blYYR_QVB2rU1p5gKdOh',
+        };
+      }
       if (action == 'farmfinder.configure') {
         capturedConfigParams = Map<String, dynamic>.from(params ?? {});
         return {
@@ -931,6 +952,16 @@ void main() {
     await tester.tap(find.byKey(const Key('ff-setting-agent-ai')));
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(find.byKey(const Key('ff-settings-daily-report')), 250, scrollable: settingsScroll);
+    await tester.tap(find.byKey(const Key('ff-settings-daily-report')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ff-daily-report-card')), findsOneWidget);
+    expect(find.textContaining('2026-12-14 07:18:40'), findsOneWidget);
+    expect(find.textContaining('추적 54건'), findsOneWidget);
+    expect(find.byKey(const Key('ff-daily-report-refresh')), findsOneWidget);
+    expect(find.byKey(const Key('ff-daily-report-colab')), findsOneWidget);
+
     await tester.scrollUntilVisible(find.byKey(const Key('ff-settings-analyze-logs')), 250, scrollable: settingsScroll);
     await tester.tap(find.byKey(const Key('ff-settings-analyze-logs')));
     await tester.pumpAndSettle();
@@ -940,6 +971,8 @@ void main() {
     expect(find.textContaining('tavily,naver,serper,google_rss,searxng'), findsWidgets);
 
     await tester.scrollUntilVisible(find.byKey(const Key('ff-settings-apply-recs')), 200, scrollable: settingsScroll);
+    await tester.ensureVisible(find.byKey(const Key('ff-settings-apply-recs')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ff-settings-apply-recs')));
     await tester.pumpAndSettle();
 

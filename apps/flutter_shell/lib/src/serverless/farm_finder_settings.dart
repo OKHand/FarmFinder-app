@@ -46,11 +46,13 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
 
   Map<String, dynamic>? _config;
   Map<String, dynamic>? _logAnalysis;
+  Map<String, dynamic>? _dailyReport;
   List<Map<String, dynamic>> _diagnostics = [];
   String _traceAgentMode = 'rule';
   bool _busy = false;
   bool _diagnosing = false;
   bool _analyzingLogs = false;
+  bool _loadingDailyReport = false;
   bool _clearGemini = false;
   bool _clearGroq = false;
   bool _clearOpenrouter = false;
@@ -286,9 +288,35 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     }
   }
 
+  Future<void> _loadDailyReport({bool refresh = false}) async {
+    if (_loadingDailyReport || _busy) return;
+    setState(() {
+      _loadingDailyReport = true;
+      _error = '';
+    });
+    try {
+      final res = await widget.client.call(
+        'farmfinder.dailyReport',
+        params: refresh ? {'refresh': true} : const {},
+      );
+      if (!mounted) return;
+      setState(() => _dailyReport = res);
+      if (refresh) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('일일 자동진단 리포트를 최신 로그로 다시 집계했습니다.')),
+        );
+      }
+    } catch (e) {
+      await _fail(e);
+    } finally {
+      if (mounted) setState(() => _loadingDailyReport = false);
+    }
+  }
+
   Future<void> _openSheetUrl(String raw) async {
     final uri = Uri.tryParse(raw);
-    if (uri == null || uri.scheme != 'https' || uri.host != 'docs.google.com') return;
+    if (uri == null || uri.scheme != 'https') return;
+    if (uri.host != 'docs.google.com' && uri.host != 'colab.research.google.com') return;
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
@@ -428,6 +456,126 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     );
   }
 
+  Widget _buildDailyReportCard() {
+    final report = _dailyReport;
+    if (report == null) return const SizedBox.shrink();
+    final summary = Map<String, dynamic>.from(report['summary'] as Map? ?? {});
+    final latestGrades = (report['latestGrades'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final recheckSummary = (report['recheckSummary'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final nextChecks = (report['nextChecks'] as List? ?? []).map((e) => '$e').where((e) => e.isNotEmpty).toList();
+    final versions = (report['versions'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final delays = (report['delays'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final updatedAt = '${report['updatedAt'] ?? ''}'.trim();
+    final scheduleLabel = '${report['scheduleLabel'] ?? '한국 시간 · 매일 07시대'}'.trim();
+    final colabUrl = '${report['colabUrl'] ?? ''}'.trim();
+
+    return Card(
+      key: const Key('ff-daily-report-card'),
+      color: kHangyeolSurface,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    '일일 자동진단 리포트',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                  ),
+                ),
+                Text(
+                  updatedAt.isNotEmpty ? updatedAt : '미집계',
+                  style: const TextStyle(fontSize: 11, color: kHangyeolMuted),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(scheduleLabel, style: const TextStyle(fontSize: 11, color: kHangyeolMuted)),
+            const SizedBox(height: 8),
+            Text(
+              '추적 ${summary['traces'] ?? 0}건 (대기 ${summary['pending'] ?? 0} · 부분 ${summary['partial'] ?? 0}) · 전체평가 ${summary['overall'] ?? 0}건 · 후보평가 ${summary['individual'] ?? 0}건',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolInk),
+            ),
+            if (latestGrades.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                '최신 채점: ${latestGrades.take(5).map((g) => '${g['label']} ${g['count']}건').join(' · ')}',
+                style: const TextStyle(fontSize: 12, color: kHangyeolInk),
+              ),
+            ],
+            if (recheckSummary.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                '재검색 전후: ${recheckSummary.map((r) => '${r['label']} ${r['count']}건').join(' · ')}',
+                style: const TextStyle(fontSize: 12, color: kHangyeolPrimary),
+              ),
+            ],
+            if (versions.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              const Text('버전별 성과 (최근)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+              const SizedBox(height: 2),
+              ...versions.reversed.take(5).map(
+                (v) => Text(
+                  '• ${v['label']}: ${v['runs']}건 (대기 ${v['pending'] ?? 0}) · 중앙 ${v['medianSec']}초 · 호출 ${v['avgCalls']}',
+                  style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
+                ),
+              ),
+            ],
+            if (delays.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                '주요 병목: ${delays.take(4).map((d) => '${d['label']}(${d['count']}건)').join(', ')}',
+                style: const TextStyle(fontSize: 12, color: kHangyeolMuted),
+              ),
+            ],
+            if (nextChecks.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              const Text('다음 점검 항목', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+              const SizedBox(height: 2),
+              ...nextChecks.map(
+                (line) => Text('• $line', style: const TextStyle(fontSize: 11.5, color: kHangyeolInk)),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('ff-daily-report-refresh'),
+                  onPressed: _busy || _loadingDailyReport ? null : () => _loadDailyReport(refresh: true),
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('지금 다시 집계'),
+                ),
+                if (colabUrl.isNotEmpty)
+                  OutlinedButton.icon(
+                    key: const Key('ff-daily-report-colab'),
+                    onPressed: () => _openSheetUrl(colabUrl),
+                    icon: const Icon(Icons.open_in_new, size: 16),
+                    label: const Text('Colab 심층진단 열기'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final envStatus = Map<String, dynamic>.from(_config?['envStatus'] as Map? ?? {});
@@ -442,7 +590,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 48),
               children: [
-                if (_busy || _diagnosing || _analyzingLogs) const LinearProgressIndicator(),
+                if (_busy || _diagnosing || _analyzingLogs || _loadingDailyReport) const LinearProgressIndicator(),
                 if (_error.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
@@ -613,12 +761,28 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                 const Divider(height: 24),
                 const Text('추적로그 · 채점이력 분석 및 최적화', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  key: const Key('ff-settings-analyze-logs'),
-                  onPressed: _busy || _analyzingLogs ? null : _analyzeLogs,
-                  icon: const Icon(Icons.analytics_outlined),
-                  label: Text(_analyzingLogs ? '로그 분석 중…' : '추적로그·채점이력 분석 실행'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('ff-settings-daily-report'),
+                      onPressed: _busy || _loadingDailyReport ? null : () => _loadDailyReport(),
+                      icon: const Icon(Icons.summarize_outlined),
+                      label: Text(_loadingDailyReport ? '자동진단 불러오는 중…' : '일일 자동진단 보기'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('ff-settings-analyze-logs'),
+                      onPressed: _busy || _analyzingLogs ? null : _analyzeLogs,
+                      icon: const Icon(Icons.analytics_outlined),
+                      label: Text(_analyzingLogs ? '로그 분석 중…' : '추적로그·채점이력 분석 실행'),
+                    ),
+                  ],
                 ),
+                if (_dailyReport != null) ...[
+                  const SizedBox(height: 8),
+                  _buildDailyReportCard(),
+                ],
                 if (_logAnalysis != null) ...[
                   const SizedBox(height: 8),
                   _buildLogAnalysisCard(),
