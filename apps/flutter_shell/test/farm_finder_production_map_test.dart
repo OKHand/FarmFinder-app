@@ -1,9 +1,13 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:farmfinder_app/src/serverless/client.dart';
 import 'package:farmfinder_app/src/serverless/farm_finder.dart';
 import 'package:farmfinder_app/src/serverless/farm_finder_production_map.dart';
 import 'package:farmfinder_app/src/serverless/farm_finder_settings.dart';
+import 'package:farmfinder_app/src/serverless/production_stats_snapshot.dart';
 
 class _MapFakeClient extends AppsScriptPlatformClient {
   _MapFakeClient({this.kosisConfigured = true})
@@ -301,6 +305,8 @@ void main() {
   });
 
   testWidgets('Stage 0 Production Map renders choropleth + ranking, drills down sido->sigungu->emd, and transfers region to Stage 1', (tester) async {
+    ProductionStatsSnapshotRepository.defaultEnabled = false;
+    addTearDown(() => ProductionStatsSnapshotRepository.defaultEnabled = true);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(900, 1200);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -463,4 +469,233 @@ void main() {
     expect(find.text('KOSIS 국가통계포털 · 정상'), findsOneWidget);
     expect(find.text('친환경인증(농관원) · 정상'), findsOneWidget);
   });
+
+  test('ProductionStatsSnapshotRepository matches crops accurately and serves 3-level gzipped data in 0 network calls', () async {
+    expect(matchSnapshotCropName('대파', '대파').score, 100);
+    expect(matchSnapshotCropName('양파', '대파').matched, isFalse);
+    expect(matchSnapshotCropName('배추', '배').matched, isFalse);
+    expect(matchSnapshotCropName('건고추', '고추').score, 90);
+    expect(matchSnapshotCropName('풋고추', '고추').score, 90);
+
+    final bundle = _MemorySnapshotBundle({
+      'assets/stats/meta.json': utf8.encode(jsonEncode({
+        'schema': 1,
+        'source': 'AGRION_BDP',
+        'sourceName': '농업경영체 등록정보 통계(농업ON 스냅샷)',
+        'year': '2025',
+        'compareYear': '2024',
+        'generatedAt': '2026-12-16T22:00:00Z',
+        'crops': ['대파', '양파', '건고추', '풋고추'],
+      })),
+      'assets/stats/sido_sigungu.json.gz': gzip.encode(utf8.encode(jsonEncode({
+        'sido': {
+          '전라남도': [[0, 3200.5, 3000.0], [1, 8000.0, 7900.0], [2, 1200.0, 1100.0], [3, 300.0, 290.0]],
+          '경기도': [[0, 2100.0, 2000.0]],
+        },
+        'sigungu': {
+          '전라남도 신안군': [[0, 1270.5, 1200.0], [1, 1400.0, 1300.0]],
+          '전라남도 영광군': [[0, 480.0, 460.0]],
+          '경기도 포천시': [[0, 500.0, 490.0]],
+        },
+      }))),
+      'assets/stats/emd/36.json.gz': gzip.encode(utf8.encode(jsonEncode({
+        '전라남도 신안군': {
+          '임자면': [[0, 628.4, 600.0]],
+          '안좌면': [[0, 28.2, 26.9], [1, 135.9, 120.4]],
+        },
+      }))),
+    });
+
+    final repo = ProductionStatsSnapshotRepository(bundle: bundle, enabled: true);
+
+    final sido = await repo.query(cropItem: '대파', level: 'sido', facility: 'all', metric: 'area');
+    expect(sido, isNotNull);
+    expect(sido!['snapshotHit'], isTrue);
+    expect((sido['items'] as List).map((e) => e['regionKey']), ['전라남도', '경기도']);
+    expect(sido['totalAreaHa'], 5300.5);
+
+    // 고추 combines 건고추 + 풋고추 (1200 + 300 = 1500)
+    final pepper = await repo.query(cropItem: '고추', level: 'sido', facility: 'all', metric: 'area');
+    expect(pepper, isNotNull);
+    expect((pepper!['items'] as List).first['areaHa'], 1500.0);
+
+    final sg = await repo.query(cropItem: '대파', level: 'sigungu', facility: 'all', metric: 'area', sidoFilter: '전라남도');
+    expect(sg, isNotNull);
+    expect((sg!['items'] as List).map((e) => e['regionKey']), ['전라남도 신안군', '전라남도 영광군']);
+
+    final emd = await repo.query(
+      cropItem: '대파',
+      level: 'emd',
+      facility: 'all',
+      metric: 'area',
+      sidoFilter: '전라남도',
+      sigunguFilter: '신안군',
+    );
+    expect(emd, isNotNull);
+    expect((emd!['items'] as List).map((e) => e['regionKey']), ['전라남도 신안군 임자면', '전라남도 신안군 안좌면']);
+    expect((emd['items'] as List).first['areaHa'], 628.4);
+
+    // KOSIS-exclusive slices (노지/시설/농가수) on 시도/시군구 must return null so live KOSIS + disk cache handles them
+    expect(await repo.query(cropItem: '대파', level: 'sido', facility: 'open', metric: 'area'), isNull);
+    expect(await repo.query(cropItem: '대파', level: 'sigungu', facility: 'all', metric: 'farms', sidoFilter: '전라남도'), isNull);
+  });
+
+  testWidgets('ProductionMapPanel uses bundled snapshot (0 API calls) across sido->sigungu->emd and falls back to live API on 노지', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(900, 1200);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final bundle = _MemorySnapshotBundle({
+      'assets/stats/meta.json': utf8.encode(jsonEncode({
+        'schema': 1,
+        'year': '2025',
+        'compareYear': '2024',
+        'crops': ['대파'],
+      })),
+      'assets/stats/sido_sigungu.json.gz': gzip.encode(utf8.encode(jsonEncode({
+        'sido': {'전라남도': [[0, 3200.5, 3000.0]]},
+        'sigungu': {'전라남도 신안군': [[0, 1270.5, 1200.0]]},
+      }))),
+      'assets/stats/emd/36.json.gz': gzip.encode(utf8.encode(jsonEncode({
+        '전라남도 신안군': {
+          '임자면': [[0, 628.4, 600.0]],
+          '안좌면': [[0, 28.2, 26.9]],
+        },
+      }))),
+    });
+
+    final client = _MapFakeClient(kosisConfigured: false)..token = 'a' * 64;
+    addTearDown(client.close);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: FarmFinderProductionMapPanel(
+            client: client,
+            kosisConfigured: false,
+            canWrite: true,
+            onAuthError: (_) async {},
+            onTransferToStage1: (_, __) {},
+            snapshotRepo: ProductionStatsSnapshotRepository(bundle: bundle, enabled: true),
+          ),
+        ),
+      ),
+    ));
+    await tester.runAsync(() async {
+      await KoreaMapDataset.loadAsset('assets/maps/korea_sido.json');
+      await KoreaMapDataset.loadAsset('assets/maps/korea_sigungu.json');
+      await KoreaMapDataset.loadAsset('assets/maps/emd/36.json');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+
+    // Renders 시도 from snapshot with 0 network calls even when KOSIS key is not configured!
+    expect(client.calls.where((c) => c.action == 'farmfinder.productionMap'), isEmpty);
+    expect(find.text('전라남도'), findsOneWidget);
+
+    // Drilldown 시도 -> 시군구 -> 읍면동 ALL in 0 network calls!
+    await tester.ensureVisible(find.byKey(const Key('map-row-sigungu-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('map-row-sigungu-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('신안군'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('map-row-emd-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('map-row-emd-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('임자면'), findsWidgets);
+    expect(client.calls.where((c) => c.action == 'farmfinder.productionMap'), isEmpty);
+
+    // Switching back to 시도 and tapping 노지 hits live API ONCE
+    await tester.tap(find.byKey(const Key('map-level-sido')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('map-facility-open')));
+    await tester.pumpAndSettle();
+    expect(client.calls.where((c) => c.action == 'farmfinder.productionMap').length, 1);
+  });
+
+  test('ProductionMapDiskCache persists live KOSIS entries across restarts and supports invalidation', () async {
+    final tmpDir = await Directory.systemTemp.createTemp('ff_prodmap_cache_test_');
+    addTearDown(() async {
+      if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+    });
+
+    final cache1 = ProductionMapDiskCache(directoryResolver: () async => tmpDir.path);
+    await cache1.put('대파|sido|open||', {
+      'cropItem': '대파',
+      'level': 'sido',
+      'totalAreaHa': 3200.5,
+      'items': [
+        {'regionKey': '전라남도', 'areaHa': 3200.5},
+      ],
+    });
+
+    final cache2 = ProductionMapDiskCache(directoryResolver: () async => tmpDir.path);
+    final restored = await cache2.get('대파|sido|open||');
+    expect(restored, isNotNull);
+    expect(restored!['totalAreaHa'], 3200.5);
+    expect(((restored['items'] as List).first as Map)['regionKey'], '전라남도');
+
+    await cache2.remove('대파|sido|open||');
+    final cache3 = ProductionMapDiskCache(directoryResolver: () async => tmpDir.path);
+    expect(await cache3.get('대파|sido|open||'), isNull);
+  });
+
+  test('Real bundled assets/stats/ nationwide snapshot loads 17 sidos, sigungus, and emds instantly', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final repo = ProductionStatsSnapshotRepository(enabled: true);
+    final loaded = await repo.ensureMetaLoaded();
+    expect(loaded, isTrue);
+
+    final sido = await repo.query(cropItem: '대파', level: 'sido', facility: 'all', metric: 'area');
+    expect(sido, isNotNull);
+    expect((sido!['items'] as List).length, greaterThanOrEqualTo(15));
+    expect((sido['items'] as List).first['sido'], '전라남도');
+
+    final sg = await repo.query(cropItem: '대파', level: 'sigungu', facility: 'all', metric: 'area', sidoFilter: '전라남도');
+    expect(sg, isNotNull);
+    final sgKeys = (sg!['items'] as List).map((e) => e['regionKey']).toList();
+    expect(sgKeys, containsAll(<String>['전라남도 진도군', '전라남도 신안군']));
+
+    final shinanEmd = await repo.query(
+      cropItem: '대파',
+      level: 'emd',
+      facility: 'all',
+      metric: 'area',
+      sidoFilter: '전라남도',
+      sigunguFilter: '신안군',
+    );
+    expect(shinanEmd, isNotNull);
+    expect((shinanEmd!['items'] as List).first['regionKey'], '전라남도 신안군 임자면');
+    expect((shinanEmd['items'] as List).map((e) => e['regionKey']), contains('전라남도 신안군 안좌면'));
+
+    final pyeongchangEmd = await repo.query(
+      cropItem: '대파',
+      level: 'emd',
+      facility: 'all',
+      metric: 'area',
+      sidoFilter: '강원특별자치도',
+      sigunguFilter: '평창군',
+    );
+    expect(pyeongchangEmd, isNotNull);
+    expect((pyeongchangEmd!['items'] as List).first['regionKey'], '강원특별자치도 평창군 진부면');
+  });
 }
+
+class _MemorySnapshotBundle extends CachingAssetBundle {
+  _MemorySnapshotBundle(this._files);
+
+  final Map<String, List<int>> _files;
+
+  @override
+  Future<ByteData> load(String key) async {
+    final bytes = _files[key];
+    if (bytes == null) {
+      throw FlutterError('Asset not found: $key');
+    }
+    return ByteData.sublistView(Uint8List.fromList(bytes));
+  }
+}
+

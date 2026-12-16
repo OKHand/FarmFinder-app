@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../ui/hangyeol_theme.dart';
 import 'client.dart';
+import 'production_stats_snapshot.dart';
 
 const List<String> kDefaultMapCropPresets = <String>[
   '대파',
@@ -1169,6 +1170,8 @@ class FarmFinderProductionMapPanel extends StatefulWidget {
     required this.onTransferToStage1,
     this.sidoAssetPath = 'assets/maps/korea_sido.json',
     this.sigunguAssetPath = 'assets/maps/korea_sigungu.json',
+    this.snapshotRepo,
+    this.diskCache,
   });
 
   final AppsScriptPlatformClient client;
@@ -1178,6 +1181,8 @@ class FarmFinderProductionMapPanel extends StatefulWidget {
   final void Function(String region, String cropItem) onTransferToStage1;
   final String sidoAssetPath;
   final String sigunguAssetPath;
+  final ProductionStatsSnapshotRepository? snapshotRepo;
+  final ProductionMapDiskCache? diskCache;
 
   @override
   State<FarmFinderProductionMapPanel> createState() => _FarmFinderProductionMapPanelState();
@@ -1204,14 +1209,29 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
   Map<String, dynamic>? _data;
   bool _initialFetched = false;
   final Map<String, Map<String, dynamic>> _responseCache = <String, Map<String, dynamic>>{};
+  late final ProductionStatsSnapshotRepository _snapshotRepo;
+  late final ProductionMapDiskCache _diskCache;
 
   @override
   void initState() {
     super.initState();
+    _snapshotRepo = widget.snapshotRepo ?? ProductionStatsSnapshotRepository();
+    _diskCache = widget.diskCache ?? ProductionMapDiskCache();
     _loadMapAssets();
+    _initInitialFetch();
+  }
+
+  Future<void> _initInitialFetch() async {
     if (widget.kosisConfigured) {
       _initialFetched = true;
-      _fetchData();
+      await _fetchData();
+      return;
+    }
+    // Even without a KOSIS key, bundled agrion.kr snapshot can render Stage 0 immediately.
+    final hasSnapshot = await _snapshotRepo.ensureMetaLoaded();
+    if (hasSnapshot && mounted && !_initialFetched && _data == null && !_loading) {
+      _initialFetched = true;
+      await _fetchData();
     }
   }
 
@@ -1381,6 +1401,21 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
     });
   }
 
+  bool _isCachedEntryUsable(Map<String, dynamic> cached) {
+    // Snapshot entries have areaHa only; when user asks for 농가수 on 시도/시군구, fetch KOSIS instead.
+    if (_metric == 'farms' && _level != 'emd' && cached['snapshotHit'] == true) {
+      return false;
+    }
+    return true;
+  }
+
+  void _putMemoryCache(String cacheKey, Map<String, dynamic> data) {
+    if (_responseCache.length >= 60) {
+      _responseCache.remove(_responseCache.keys.first);
+    }
+    _responseCache[cacheKey] = Map<String, dynamic>.from(data);
+  }
+
   Future<void> _fetchData({bool forceRefresh = false}) async {
     final crop = _cropCtrl.text.trim();
     if (crop.isEmpty) {
@@ -1389,12 +1424,15 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
     }
     FocusManager.instance.primaryFocus?.unfocus();
 
+    Future<KoreaMapDataset?>? emdAssetFuture;
     if (_level == 'emd') {
       if (_sidoFilter.isEmpty || _sidoFilter == '전체' || !kSidoToCodeMap.containsKey(_sidoFilter)) {
         _sidoFilter = _pickDefaultSidoForEmd();
       }
-      await _ensureEmdMapLoaded(_sidoFilter);
+      // Start loading emd GeoJSON immediately in parallel with stats lookup when sigungu is already known
+      emdAssetFuture = _ensureEmdMapLoaded(_sidoFilter);
       if (_sigunguFilter.isEmpty) {
+        await emdAssetFuture;
         _sigunguFilter = _pickDefaultSigunguForEmd(_sidoFilter);
       }
       if (_sidoFilter == '세종특별자치시' && _sigunguFilter.isEmpty) {
@@ -1418,11 +1456,43 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
 
     if (forceRefresh) {
       _responseCache.remove(cacheKey);
-    } else if (_responseCache.containsKey(cacheKey)) {
-      if (mounted) {
-        _applyResponseData(_responseCache[cacheKey]!);
+      await _diskCache.remove(cacheKey);
+    } else {
+      // 1) In-memory cache (0 ms)
+      final memHit = _responseCache[cacheKey];
+      if (memHit != null && _isCachedEntryUsable(memHit)) {
+        if (emdAssetFuture != null) await emdAssetFuture;
+        if (mounted) _applyResponseData(memHit);
+        return;
       }
-      return;
+      // 2) Bundled gzipped nationwide snapshot (<10 ms, 0 network calls)
+      final snapHit = await _snapshotRepo.query(
+        cropItem: crop,
+        level: _level,
+        facility: _facility,
+        metric: _metric,
+        sidoFilter: _level == 'sido' ? '' : _sidoFilter,
+        sigunguFilter: _level == 'emd' ? _sigunguFilter : '',
+      );
+      if (snapHit != null) {
+        if (emdAssetFuture != null) await emdAssetFuture;
+        if (!mounted) return;
+        final snapItems = (snapHit['items'] as List? ?? const []).whereType<Map>().toList();
+        if (snapItems.isNotEmpty) {
+          _putMemoryCache(cacheKey, snapHit);
+        }
+        _applyResponseData(snapHit);
+        return;
+      }
+      // 3) Persistent 14-day local disk cache (<10 ms, 0 network calls for repeat KOSIS queries)
+      final diskHit = await _diskCache.get(cacheKey);
+      if (diskHit != null && _isCachedEntryUsable(diskHit)) {
+        if (emdAssetFuture != null) await emdAssetFuture;
+        if (!mounted) return;
+        _putMemoryCache(cacheKey, diskHit);
+        _applyResponseData(diskHit);
+        return;
+      }
     }
 
     if (mounted) {
@@ -1441,14 +1511,20 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
         if (_level == 'emd' && _sigunguFilter.isNotEmpty) 'sigunguFilter': _sigunguFilter,
         if (forceRefresh) 'forceRefresh': true,
       };
-      final res = await widget.client.call('farmfinder.productionMap', params: params);
+      final apiFuture = widget.client.call('farmfinder.productionMap', params: params);
+      final Map<String, dynamic> res;
+      if (emdAssetFuture != null) {
+        final pair = await Future.wait<dynamic>([apiFuture, emdAssetFuture]);
+        res = pair[0] as Map<String, dynamic>;
+      } else {
+        res = await apiFuture;
+      }
       if (!mounted) return;
       final items = (res['items'] as List? ?? const []).whereType<Map>().toList();
       if (items.isNotEmpty) {
-        if (_responseCache.length >= 60) {
-          _responseCache.remove(_responseCache.keys.first);
-        }
-        _responseCache[cacheKey] = Map<String, dynamic>.from(res);
+        _putMemoryCache(cacheKey, res);
+        // Best-effort persistent cache for live KOSIS/agrion responses
+        await _diskCache.put(cacheKey, res);
       }
       _applyResponseData(res);
     } on PlatformAuthFailure catch (e) {
