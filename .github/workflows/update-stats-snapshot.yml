@@ -1,0 +1,102 @@
+name: Update production stats snapshot
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Run once a month on the 2nd at 18:00 UTC (03:00 KST on the 3rd) on free public runners
+    - cron: '0 18 2 * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: farmfinder-stats-snapshot
+  cancel-in-progress: false
+
+jobs:
+  crawl-shard:
+    if: github.repository == 'OKHand/FarmFinder-app'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: seoul-busan
+            codes: '11,26'
+          - shard: daegu-incheon
+            codes: '27,28'
+          - shard: metro-jeju
+            codes: '30,31,36,50'
+          - shard: gyeonggi
+            codes: '41'
+          - shard: chungbuk
+            codes: '43'
+          - shard: chungnam
+            codes: '44'
+          - shard: gyeongbuk
+            codes: '47'
+          - shard: gyeongnam
+            codes: '48'
+          - shard: gangwon-jeonbuk
+            codes: '51,52'
+          - shard: jeonnam-gwangju
+            codes: '12'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Crawl agrion.kr shard (${{ matrix.shard }})
+        run: |
+          python3 apps/flutter_shell/tool/build_production_stats_snapshot.py crawl \
+            --sido-codes "${{ matrix.codes }}" \
+            --out-dir "$RUNNER_TEMP/shards" \
+            --workers 2 \
+            --delay 0.08 \
+            --timeout 20
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stats-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shards/shard_*.json
+          retention-days: 1
+          if-no-files-found: error
+
+  merge-and-commit:
+    needs: crawl-shard
+    if: github.repository == 'OKHand/FarmFinder-app'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stats-shard-*
+          path: ${{ runner.temp }}/all-shards
+          merge-multiple: true
+      - name: Merge shards into gzipped Flutter assets
+        run: |
+          python3 apps/flutter_shell/tool/build_production_stats_snapshot.py merge \
+            --shards-dir "$RUNNER_TEMP/all-shards" \
+            --out-dir apps/flutter_shell/assets/stats \
+            --min-sidos 16 \
+            --min-emds 1500
+      - name: Commit updated snapshot if changed
+        run: |
+          set -euo pipefail
+          # Ignore generatedAt-only changes when binary/data files are identical
+          data_diff="$(git status --porcelain apps/flutter_shell/assets/stats/sido_sigungu.json.gz apps/flutter_shell/assets/stats/emd/)"
+          meta_exists="$(git ls-files apps/flutter_shell/assets/stats/meta.json)"
+          if [[ -z "$data_diff" && -n "$meta_exists" ]]; then
+            echo "Snapshot data unchanged; skipping commit."
+            git checkout -- apps/flutter_shell/assets/stats/meta.json
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apps/flutter_shell/assets/stats/
+          git commit -m "chore(stats): refresh nationwide agrion.kr production snapshot"
+          git push origin HEAD:main
