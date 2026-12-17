@@ -145,6 +145,7 @@ class FarmFinderQueueController extends ChangeNotifier {
     required this.onAuthError,
     this.onItemCompleted,
     this.onItemFailed,
+    this.onItemCancelled,
     this.cooldown = const Duration(milliseconds: 1200),
     this.skipCooldown = const Duration(milliseconds: 2500),
     this.pollInterval = const Duration(milliseconds: 1200),
@@ -163,6 +164,7 @@ class FarmFinderQueueController extends ChangeNotifier {
   final void Function(FarmFinderQueueItem item, bool wasFollowed)?
       onItemCompleted;
   final void Function(FarmFinderQueueItem item, Object error)? onItemFailed;
+  final void Function(FarmFinderQueueItem item)? onItemCancelled;
   final Duration cooldown;
   final Duration skipCooldown;
   final Duration pollInterval;
@@ -646,6 +648,7 @@ class FarmFinderQueueController extends ChangeNotifier {
   bool skipCurrent() {
     final current = runningItem;
     if (current == null) return false;
+    final jobId = '${current.params['jobId'] ?? current.id}'.trim();
     _activeRunToken++;
     _stopProgress();
     _wakeResumeWaiter();
@@ -661,7 +664,51 @@ class FarmFinderQueueController extends ChangeNotifier {
     _safeNotify();
     _schedulePersist();
     _scheduleRemoteUpsert([current]);
+    if (jobId.isNotEmpty && client.token != null) {
+      unawaited(_recoverCancelledPartial(current, jobId));
+    }
     return true;
+  }
+
+  Future<void> _recoverCancelledPartial(
+    FarmFinderQueueItem item,
+    String jobId,
+  ) async {
+    try {
+      final prog = await client
+          .call(
+            'farmfinder.progress',
+            params: {'jobId': jobId, 'includeResult': true, 'cancel': true},
+          )
+          .timeout(const Duration(seconds: 6));
+      if (_disposed || item.status != FarmFinderJobStatus.cancelled) return;
+      Map<String, dynamic>? recovered;
+      if (prog['finalResult'] is Map) {
+        recovered = Map<String, dynamic>.from(prog['finalResult'] as Map);
+      } else if (prog['partialResult'] is Map) {
+        recovered = Map<String, dynamic>.from(prog['partialResult'] as Map);
+      }
+      if (recovered == null) return;
+      recovered['stoppedByUser'] = true;
+      recovered['partialSearch'] = true;
+      final existingNotice = '${recovered['notice'] ?? ''}'.trim();
+      if (existingNotice.isEmpty || existingNotice.contains('시간 초과')) {
+        recovered['notice'] = '검색을 중단하여 지금까지 수집된 자료까지만 표시했습니다.';
+      }
+      item.result = recovered;
+      final count = item.type == FarmFinderJobType.discover
+          ? (recovered['leaders'] as List? ?? const []).length
+          : (recovered['candidates'] as List? ?? const []).length;
+      item.errorMessage = count > 0
+          ? '중단됨 · 수집 결과 $count건 표시'
+          : '사용자가 중단함';
+      _safeNotify();
+      _schedulePersist();
+      _scheduleRemoteUpsert([item]);
+      onItemCancelled?.call(item);
+    } catch (_) {
+      // Best-effort recovery; never block or error out on user cancellation.
+    }
   }
 
   bool retryItem(String id) {

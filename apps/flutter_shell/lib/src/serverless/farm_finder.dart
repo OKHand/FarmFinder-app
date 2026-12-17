@@ -180,6 +180,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       onAuthError: widget.onAuthError,
       onItemCompleted: _onQueueItemCompleted,
       onItemFailed: _onQueueItemFailed,
+      onItemCancelled: _onQueueItemCancelled,
       cooldown: widget.queueCooldown,
       skipCooldown: widget.queueSkipCooldown,
       historyStore: widget.historyStore ??
@@ -384,7 +385,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       _populateInputsFromQueueItem(item);
       _error = '';
     });
-    if (item.status == FarmFinderJobStatus.done && item.result != null) {
+    if ((item.status == FarmFinderJobStatus.done ||
+            item.status == FarmFinderJobStatus.cancelled) &&
+        item.result != null) {
       if (item.type == FarmFinderJobType.discover) {
         _applyDiscoverResult(item);
       } else {
@@ -397,6 +400,15 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   void _openQueueItemResult(FarmFinderQueueItem item) {
     if (item.result == null || !mounted) return;
     _selectQueueItem(item);
+  }
+
+  void _onQueueItemCancelled(FarmFinderQueueItem item) {
+    if (!mounted || item.result == null) return;
+    if (item.type == FarmFinderJobType.discover) {
+      _applyDiscoverResult(item);
+    } else {
+      _applyTraceResult(item);
+    }
   }
 
   void _onQueueItemCompleted(FarmFinderQueueItem item, bool wasFollowed) {
@@ -1418,6 +1430,10 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                               ),
                             ),
                           ),
+                          if (item.status == FarmFinderJobStatus.cancelled && item.result != null) ...[
+                            const SizedBox(width: 6),
+                            _badge('중간결과', bg: const Color(0xfffff3cd), fg: const Color(0xff8a5a00)),
+                          ],
                           if (isOpen) ...[
                             const SizedBox(width: 6),
                             _badge('열림', bg: kHangyeolPrimary, fg: Colors.white),
@@ -1882,6 +1898,34 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     );
   }
 
+  Widget _buildClearableSearchField({
+    required String fieldKey,
+    required TextEditingController controller,
+    required String labelText,
+  }) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        return TextField(
+          key: Key(fieldKey),
+          controller: controller,
+          decoration: InputDecoration(
+            labelText: labelText,
+            suffixIcon: value.text.isEmpty
+                ? null
+                : IconButton(
+                    key: Key('$fieldKey-clear'),
+                    tooltip: '입력 지우기',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.cancel, size: 18, color: kHangyeolMuted),
+                    onPressed: controller.clear,
+                  ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildStage1() {
     final res = _discResult;
     final leaders = List<Map<String, dynamic>>.from(
@@ -1911,33 +1955,33 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 Row(
                   children: [
                     Expanded(
-                      child: TextField(
-                        key: const Key('ff-region'),
+                      child: _buildClearableSearchField(
+                        fieldKey: 'ff-region',
                         controller: _regionCtrl,
-                        decoration: const InputDecoration(labelText: '지역 (예: 경북 의성)'),
+                        labelText: '지역 (예: 경북 의성)',
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: TextField(
-                        key: const Key('ff-crop'),
+                      child: _buildClearableSearchField(
+                        fieldKey: 'ff-crop',
                         controller: _cropCtrl,
-                        decoration: const InputDecoration(labelText: '품목 (예: 사과)'),
+                        labelText: '품목 (예: 사과)',
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                TextField(
-                  key: const Key('ff-hint'),
+                _buildClearableSearchField(
+                  fieldKey: 'ff-hint',
                   controller: _hintCtrl,
-                  decoration: const InputDecoration(labelText: '보조 키워드 (선택, 예: 봉양면 · 명인)'),
+                  labelText: '보조 키워드 (선택, 예: 봉양면 · 명인)',
                 ),
                 const SizedBox(height: 8),
-                TextField(
-                  key: const Key('ff-disc-exclude'),
+                _buildClearableSearchField(
+                  fieldKey: 'ff-disc-exclude',
                   controller: _discExcludeCtrl,
-                  decoration: const InputDecoration(labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 카페)'),
+                  labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 카페)',
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -2020,11 +2064,15 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     runSpacing: 6,
                     children: [
                       _badge(
-                        res['retriedAnalyze'] == true
-                            ? 'AI 재분석 완료(웹 검색 0회)'
-                            : (res['fromCache'] == true ? '캐시 재사용(0토큰)' : '신규 탐색'),
+                        res['stoppedByUser'] == true
+                            ? '중단 · 수집분 표시'
+                            : (res['retriedAnalyze'] == true
+                                ? 'AI 재분석 완료(웹 검색 0회)'
+                                : (res['fromCache'] == true ? '캐시 재사용(0토큰)' : '신규 탐색')),
+                        bg: res['stoppedByUser'] == true ? const Color(0xfffff3cd) : kHangyeolTint,
+                        fg: res['stoppedByUser'] == true ? const Color(0xff8a5a00) : kHangyeolPrimary,
                       ),
-                      if (res['partialSearch'] == true)
+                      if (res['partialSearch'] == true && res['stoppedByUser'] != true)
                         _badge('부분 검색', bg: const Color(0xfffff3cd), fg: const Color(0xff8a5a00)),
                       _badge('Gemini ${usage['geminiCalls'] ?? 0}회 · 외부 ${usage['externalCalls'] ?? 0}회', bg: Colors.white, fg: kHangyeolInk),
                       if ((usage['totalTokens'] as num? ?? 0) > 0)
@@ -2189,27 +2237,27 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(
-                  key: const Key('ff-trace-group'),
+                _buildClearableSearchField(
+                  fieldKey: 'ff-trace-group',
                   controller: _traceGroupCtrl,
-                  decoration: const InputDecoration(labelText: '작목반 / 단체명'),
+                  labelText: '작목반 / 단체명',
                 ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
                     Expanded(
-                      child: TextField(
-                        key: const Key('ff-trace-farm'),
+                      child: _buildClearableSearchField(
+                        fieldKey: 'ff-trace-farm',
                         controller: _traceFarmCtrl,
-                        decoration: const InputDecoration(labelText: '농가명'),
+                        labelText: '농가명',
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: TextField(
-                        key: const Key('ff-trace-rep'),
+                      child: _buildClearableSearchField(
+                        fieldKey: 'ff-trace-rep',
                         controller: _traceRepCtrl,
-                        decoration: const InputDecoration(labelText: '대표자'),
+                        labelText: '대표자',
                       ),
                     ),
                   ],
@@ -2218,39 +2266,39 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 Row(
                   children: [
                     Expanded(
-                      child: TextField(
-                        key: const Key('ff-trace-region'),
+                      child: _buildClearableSearchField(
+                        fieldKey: 'ff-trace-region',
                         controller: _traceRegionCtrl,
-                        decoration: const InputDecoration(labelText: '지역 (예: 경북 의성)'),
+                        labelText: '지역 (예: 경북 의성)',
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: TextField(
-                        key: const Key('ff-trace-crop'),
+                      child: _buildClearableSearchField(
+                        fieldKey: 'ff-trace-crop',
                         controller: _traceCropCtrl,
-                        decoration: const InputDecoration(labelText: '품목'),
+                        labelText: '품목',
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                TextField(
-                  key: const Key('ff-trace-clues'),
+                _buildClearableSearchField(
+                  fieldKey: 'ff-trace-clues',
                   controller: _traceCluesCtrl,
-                  decoration: const InputDecoration(labelText: '추가 단서 (선택)'),
+                  labelText: '추가 단서 (선택)',
                 ),
                 const SizedBox(height: 8),
-                TextField(
-                  key: const Key('ff-trace-url'),
+                _buildClearableSearchField(
+                  fieldKey: 'ff-trace-url',
                   controller: _traceUrlCtrl,
-                  decoration: const InputDecoration(labelText: '참고 URL (선택)'),
+                  labelText: '참고 URL (선택)',
                 ),
                 const SizedBox(height: 8),
-                TextField(
-                  key: const Key('ff-trace-exclude'),
+                _buildClearableSearchField(
+                  fieldKey: 'ff-trace-exclude',
                   controller: _traceExcludeCtrl,
-                  decoration: const InputDecoration(labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 도매)'),
+                  labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 도매)',
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -2361,11 +2409,15 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     runSpacing: 6,
                     children: [
                       _badge(
-                        res['retriedAnalyze'] == true
-                            ? 'AI 재분석 완료(웹 검색 0회)'
-                            : (res['fromCache'] == true ? '캐시 재사용(0토큰)' : '신규 추적'),
+                        res['stoppedByUser'] == true
+                            ? '중단 · 수집분 표시'
+                            : (res['retriedAnalyze'] == true
+                                ? 'AI 재분석 완료(웹 검색 0회)'
+                                : (res['fromCache'] == true ? '캐시 재사용(0토큰)' : '신규 추적')),
+                        bg: res['stoppedByUser'] == true ? const Color(0xfffff3cd) : kHangyeolTint,
+                        fg: res['stoppedByUser'] == true ? const Color(0xff8a5a00) : kHangyeolPrimary,
                       ),
-                      if (res['partialSearch'] == true)
+                      if (res['partialSearch'] == true && res['stoppedByUser'] != true)
                         _badge('부분 검색', bg: const Color(0xfffff3cd), fg: const Color(0xff8a5a00)),
                       _badge('Gemini ${usage['geminiCalls'] ?? 0}회 · 외부 ${usage['externalCalls'] ?? 0}회', bg: Colors.white, fg: kHangyeolInk),
                       if ((res['planId'] as String? ?? '').isNotEmpty)

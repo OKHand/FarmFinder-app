@@ -1683,16 +1683,30 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
-                      key: const Key('map-crop-input'),
-                      controller: _cropCtrl,
-                      textInputAction: TextInputAction.search,
-                      onSubmitted: (_) => _fetchData(),
-                      decoration: const InputDecoration(
-                        labelText: '조회 품목명',
-                        hintText: '예: 대파, 고추, 배추, 마늘, 딸기, 사과',
-                        fillColor: Colors.white,
-                      ),
+                    child: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _cropCtrl,
+                      builder: (context, value, _) {
+                        return TextField(
+                          key: const Key('map-crop-input'),
+                          controller: _cropCtrl,
+                          textInputAction: TextInputAction.search,
+                          onSubmitted: (_) => _fetchData(),
+                          decoration: InputDecoration(
+                            labelText: '조회 품목명',
+                            hintText: '예: 대파, 고추, 배추, 마늘, 딸기, 사과',
+                            fillColor: Colors.white,
+                            suffixIcon: value.text.isEmpty
+                                ? null
+                                : IconButton(
+                                    key: const Key('map-crop-input-clear'),
+                                    tooltip: '입력 지우기',
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(Icons.cancel, size: 18, color: kHangyeolMuted),
+                                    onPressed: _cropCtrl.clear,
+                                  ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                   const SizedBox(width: 8),

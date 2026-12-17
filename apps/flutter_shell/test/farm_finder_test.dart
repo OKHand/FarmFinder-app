@@ -1228,4 +1228,105 @@ void main() {
     expect(find.byKey(const Key('ff-queue-card')), findsNothing);
     expect(find.text('경상북도 의성군 봉양면 도원리길 12'), findsNothing);
   });
+
+  testWidgets('cancelling a running Stage 2 search shows collected partial addresses, phones, and sources, and clear buttons erase each search input', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final traceGate = Completer<Map<String, dynamic>>();
+    final client = _FakeClient()
+      ..token = 'a' * 64
+      ..callOverride = (action, params) {
+        if (action == 'farmfinder.trace') return traceGate.future;
+        if (action == 'farmfinder.progress' && params?['cancel'] == true) {
+          return Future.value({
+            'status': 'cancelled',
+            'cancelRequested': true,
+            'partialResult': {
+              'inputSummary': '진부대파농원',
+              'summary': '진부대파농원 · 검색 중단 시점까지 수집된 주소·연락처 후보 1건입니다.',
+              'candidates': [
+                {
+                  'farmName': '진부대파농원',
+                  'roadAddress': '강원특별자치도 평창군 진부면 진부중앙로 183',
+                  'jibunAddress': '강원특별자치도 평창군 진부면 하진부리 120',
+                  'phone': '033-335-7788',
+                  'verificationStatus': '추정',
+                  'confidenceScore': 68,
+                  'reasoningSummary': '네이버 지도 업체정보에서 수집',
+                  'sourceUrls': ['https://map.naver.com/p/jinbu'],
+                  'sourceLabels': ['네이버 지도'],
+                },
+              ],
+            },
+          });
+        }
+        return Future.value({});
+      };
+    addTearDown(() {
+      if (!traceGate.isCompleted) traceGate.complete({'candidates': []});
+      client.close();
+    });
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          canWrite: true,
+          canManage: true,
+          onAuthError: (_) async {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // 1) Stage 1 입력창 오른쪽 끝 삭제(×) 버튼 동작 확인
+    await tester.enterText(find.byKey(const Key('ff-region')), '강원 평창');
+    await tester.enterText(find.byKey(const Key('ff-crop')), '대파');
+    await tester.enterText(find.byKey(const Key('ff-hint')), '진부면');
+    await tester.enterText(find.byKey(const Key('ff-disc-exclude')), '스마트스토어');
+    await tester.pumpAndSettle();
+
+    for (final k in const ['ff-region', 'ff-crop', 'ff-hint', 'ff-disc-exclude']) {
+      expect(find.byKey(Key('$k-clear')), findsOneWidget);
+      await tester.tap(find.byKey(Key('$k-clear')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(find.byKey(Key(k))).controller?.text, isEmpty);
+      expect(find.byKey(Key('$k-clear')), findsNothing);
+    }
+
+    // 2) Stage 2 입력창 오른쪽 끝 삭제(×) 버튼 확인 + 중단 시 중간 결과 표시 확인
+    await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('ff-trace-group')), '진부작목반');
+    await tester.enterText(find.byKey(const Key('ff-trace-exclude')), '도매');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ff-trace-group-clear')));
+    await tester.tap(find.byKey(const Key('ff-trace-exclude-clear')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('ff-trace-group'))).controller?.text, isEmpty);
+    expect(tester.widget<TextField>(find.byKey(const Key('ff-trace-exclude'))).controller?.text, isEmpty);
+
+    await tester.enterText(find.byKey(const Key('ff-trace-farm')), '진부대파농원');
+    await tester.enterText(find.byKey(const Key('ff-trace-region')), '강원 평창');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // 실행 중 중단 버튼 클릭 -> 서버 partialResult(주소/전번/출처) 즉시 결과 화면에 표시
+    expect(find.byKey(const Key('ff-trace-cancel-btn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ff-trace-cancel-btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('중단 · 수집분 표시'), findsOneWidget);
+    expect(find.text('중간결과'), findsOneWidget);
+    expect(find.text('강원특별자치도 평창군 진부면 진부중앙로 183'), findsOneWidget);
+    expect(find.text('033-335-7788'), findsOneWidget);
+    expect(find.text('네이버 지도'), findsOneWidget);
+    expect(find.text('map.naver.com'), findsOneWidget);
+  });
 }

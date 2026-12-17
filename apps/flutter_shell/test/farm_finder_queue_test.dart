@@ -796,6 +796,80 @@ void main() {
     await queueB.syncFromRemote(force: true);
     expect(queueB.items, isEmpty);
   });
+
+  test('skipCurrent() sends cancel:true to farmfinder.progress and recovers partial collected results into onItemCancelled', () async {
+    final traceGate = Completer<Map<String, dynamic>>();
+    Map<String, dynamic>? progressParams;
+    final client = _QueueTestClient()
+      ..token = 'a' * 64
+      ..handler = (action, params) {
+        if (action == 'farmfinder.trace') return traceGate.future;
+        if (action == 'farmfinder.progress') {
+          progressParams = params;
+          return Future.value({
+            'status': 'cancelled',
+            'cancelRequested': true,
+            'partialResult': {
+              'inputSummary': '진부대파농원',
+              'summary': '수집 진행 중 단서 1건입니다.',
+              'candidates': [
+                {
+                  'farmName': '진부대파농원',
+                  'roadAddress': '강원특별자치도 평창군 진부면 진부중앙로 183',
+                  'phone': '033-335-7788',
+                  'verificationStatus': '추정',
+                  'confidenceScore': 68,
+                  'sourceUrls': ['https://naver.example.com/jinbu'],
+                  'sourceLabels': ['네이버 지도'],
+                },
+              ],
+            },
+          });
+        }
+        return Future.value({'ok': true});
+      };
+    addTearDown(() {
+      if (!traceGate.isCompleted) traceGate.complete({'candidates': []});
+      client.close();
+    });
+
+    final cancelledCompleter = Completer<FarmFinderQueueItem>();
+    final queue = FarmFinderQueueController(
+      client: client,
+      onAuthError: (_) async {},
+      onItemCancelled: (item) {
+        if (!cancelledCompleter.isCompleted) cancelledCompleter.complete(item);
+      },
+      cooldown: Duration.zero,
+      skipCooldown: Duration.zero,
+      pollInterval: const Duration(hours: 1),
+      tickInterval: const Duration(hours: 1),
+      enableRemoteSync: false,
+      historyStore: MemoryFarmFinderHistoryStore(),
+    );
+    addTearDown(queue.dispose);
+
+    final item = queue.enqueue(
+      type: FarmFinderJobType.trace,
+      title: '강원 평창 · 진부대파농원',
+      params: {'region': '강원 평창', 'farmName': '진부대파농원'},
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(item.status, FarmFinderJobStatus.running);
+
+    expect(queue.skipCurrent(), isTrue);
+    final recoveredItem = await cancelledCompleter.future.timeout(const Duration(seconds: 2));
+
+    expect(progressParams?['cancel'], isTrue);
+    expect(progressParams?['includeResult'], isTrue);
+    expect(recoveredItem.status, FarmFinderJobStatus.cancelled);
+    expect(recoveredItem.result?['stoppedByUser'], isTrue);
+    final cands = recoveredItem.result?['candidates'] as List? ?? [];
+    expect(cands.length, 1);
+    expect((cands.first as Map)['roadAddress'], '강원특별자치도 평창군 진부면 진부중앙로 183');
+    expect((cands.first as Map)['phone'], '033-335-7788');
+    expect((cands.first as Map)['sourceLabels'], contains('네이버 지도'));
+  });
 }
 
 class _FakeKeepAlive implements BackgroundSearchKeepAlive {
