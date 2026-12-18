@@ -1209,9 +1209,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
 
   Widget _badge(String text, {Color bg = kHangyeolTint, Color fg = kHangyeolPrimary}) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
-      child: Text(text, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg)),
+      child: Text(text, style: TextStyle(fontSize: 10.5, height: 1.15, fontWeight: FontWeight.w700, color: fg)),
     );
   }
 
@@ -1409,11 +1409,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         : const Color(0xff1e4b7a);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.only(bottom: 2.5),
       child: Material(
         color: isOpen ? kHangyeolTint : Colors.white,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(8),
           side: BorderSide(
             color: isOpen ? kHangyeolPrimary : kHangyeolBorder,
             width: isOpen ? 1.2 : 0.8,
@@ -1421,16 +1421,16 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         ),
         child: InkWell(
           key: Key('ff-queue-item-$index'),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(8),
           onTap: () => _selectQueueItem(item),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Row(
               children: [
                 leadingIcon,
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 _badge(item.stageLabel, bg: stageBg, fg: stageFg),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1442,7 +1442,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                               item.title,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 12.5,
+                                fontSize: 12,
+                                height: 1.15,
                                 fontWeight: isOpen || item.status == FarmFinderJobStatus.running
                                     ? FontWeight.w700
                                     : FontWeight.w600,
@@ -1451,21 +1452,21 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                             ),
                           ),
                           if (item.status == FarmFinderJobStatus.cancelled && item.result != null) ...[
-                            const SizedBox(width: 6),
+                            const SizedBox(width: 4),
                             _badge('중간결과', bg: const Color(0xfffff3cd), fg: const Color(0xff8a5a00)),
                           ],
                           if (isOpen) ...[
-                            const SizedBox(width: 6),
+                            const SizedBox(width: 4),
                             _badge('열림', bg: kHangyeolPrimary, fg: Colors.white),
                           ],
                         ],
                       ),
-                      const SizedBox(height: 1),
                       Text(
                         subtitle,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 10.5,
+                          height: 1.15,
                           color: item.status == FarmFinderJobStatus.error
                               ? Colors.red.shade700
                               : (isPendingAnalysis
@@ -1480,10 +1481,10 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                   IconButton(
                     key: Key('ff-queue-remove-$index'),
                     visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                     padding: EdgeInsets.zero,
                     tooltip: '대기 취소',
-                    icon: const Icon(Icons.close, size: 17, color: kHangyeolMuted),
+                    icon: const Icon(Icons.close, size: 15.5, color: kHangyeolMuted),
                     onPressed: () => _removeQueueItem(item),
                   )
                 else if (item.status == FarmFinderJobStatus.running)
@@ -1491,14 +1492,14 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     key: Key('ff-queue-skip-$index'),
                     style: TextButton.styleFrom(
                       foregroundColor: Colors.red.shade700,
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      minimumSize: const Size(0, 28),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      minimumSize: const Size(0, 24),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     onPressed: _skipCurrentJob,
                     child: const Text(
                       '건너뛰기',
-                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                     ),
                   )
                 else if (isPendingAnalysis) ...[
@@ -1506,8 +1507,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     key: Key('ff-queue-retry-analyze-$index'),
                     style: TextButton.styleFrom(
                       foregroundColor: const Color(0xff8a5a00),
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      minimumSize: const Size(0, 28),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      minimumSize: const Size(0, 24),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     onPressed: widget.canWrite &&
@@ -1517,26 +1518,26 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                         : null,
                     child: Text(
                       isRetryingAnalysis ? '분석 중…' : '분석 재시도',
-                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                     ),
                   ),
                   IconButton(
                     key: Key('ff-queue-remove-$index'),
                     visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                     padding: EdgeInsets.zero,
                     tooltip: '목록에서 제거',
-                    icon: const Icon(Icons.close, size: 17, color: kHangyeolMuted),
+                    icon: const Icon(Icons.close, size: 15.5, color: kHangyeolMuted),
                     onPressed: isRetryingAnalysis ? null : () => _removeQueueItem(item),
                   ),
                 ] else if (item.status == FarmFinderJobStatus.done)
                   IconButton(
                     key: Key('ff-queue-remove-$index'),
                     visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                     padding: EdgeInsets.zero,
                     tooltip: '검색 기록 삭제',
-                    icon: const Icon(Icons.close, size: 17, color: kHangyeolMuted),
+                    icon: const Icon(Icons.close, size: 15.5, color: kHangyeolMuted),
                     onPressed: () => _removeQueueItem(item),
                   )
                 else if (item.status == FarmFinderJobStatus.error ||
@@ -1544,19 +1545,19 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                   IconButton(
                     key: Key('ff-queue-retry-$index'),
                     visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                     padding: EdgeInsets.zero,
                     tooltip: '다시 시도',
-                    icon: const Icon(Icons.refresh, size: 17, color: kHangyeolPrimary),
+                    icon: const Icon(Icons.refresh, size: 15.5, color: kHangyeolPrimary),
                     onPressed: () => _queue.retryItem(item.id),
                   ),
                   IconButton(
                     key: Key('ff-queue-remove-$index'),
                     visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                     padding: EdgeInsets.zero,
                     tooltip: '목록에서 제거',
-                    icon: const Icon(Icons.close, size: 17, color: kHangyeolMuted),
+                    icon: const Icon(Icons.close, size: 15.5, color: kHangyeolMuted),
                     onPressed: () => _removeQueueItem(item),
                   ),
                 ],
@@ -1603,7 +1604,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     });
   }
 
-  Widget _buildQueueListCard({double maxListHeight = 220}) {
+  Widget _buildQueueListCard({double maxListHeight = 260}) {
     final items = _queue.items;
     if (items.isEmpty) return const SizedBox.shrink();
     final running = _queue.runningItem;
@@ -1623,31 +1624,32 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
 
     return Card(
       key: const Key('ff-queue-card'),
+      margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        padding: const EdgeInsets.fromLTRB(10, 5, 6, 6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                const Icon(Icons.history, size: 18, color: kHangyeolPrimary),
-                const SizedBox(width: 6),
+                const Icon(Icons.history, size: 16, color: kHangyeolPrimary),
+                const SizedBox(width: 5),
                 const Text(
                   '검색 기록 · 대기열',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 Expanded(
                   child: Text(
                     summaryParts.join(' · '),
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
+                    style: const TextStyle(fontSize: 11, color: kHangyeolMuted),
                   ),
                 ),
                 IconButton(
                   key: const Key('ff-queue-sync-remote'),
                   visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                   padding: EdgeInsets.zero,
                   tooltip: '다른 기기 검색 기록 동기화',
                   onPressed: _queue.isRemoteSyncing
@@ -1655,39 +1657,39 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                       : () => unawaited(_queue.syncFromRemote(force: true)),
                   icon: _queue.isRemoteSyncing
                       ? const SizedBox(
-                          width: 15,
-                          height: 15,
+                          width: 14,
+                          height: 14,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.sync, size: 18, color: kHangyeolMuted),
+                      : const Icon(Icons.sync, size: 16.5, color: kHangyeolMuted),
                 ),
                 if (_queue.finishedCount > 0)
                   TextButton(
                     key: const Key('ff-queue-clear-done'),
                     style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      minimumSize: const Size(0, 28),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      minimumSize: const Size(0, 24),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     onPressed: _clearFinishedQueue,
-                    child: const Text('기록 정리', style: TextStyle(fontSize: 12)),
+                    child: const Text('기록 정리', style: TextStyle(fontSize: 11.5)),
                   ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                   padding: EdgeInsets.zero,
                   tooltip: _queueExpanded ? '대기열 접기' : '대기열 펼치기',
                   onPressed: () => setState(() => _queueExpanded = !_queueExpanded),
                   icon: Icon(
                     _queueExpanded ? Icons.expand_less : Icons.expand_more,
-                    size: 20,
+                    size: 18,
                     color: kHangyeolMuted,
                   ),
                 ),
               ],
             ),
             if (_queueExpanded) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: maxListHeight),
                 child: Scrollbar(
@@ -1772,50 +1774,51 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     final visibleCount = (activeStep + 1).clamp(1, steps.length);
     return Card(
       key: const Key('ff-live-progress'),
+      margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(9),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
                 const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     headerTitle,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
                   ),
                 ),
                 Text(
                   _formatDuration(totalElapsedMs),
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolPrimary),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: kHangyeolPrimary),
                 ),
                 if (onCancel != null) ...[
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   TextButton.icon(
                     style: TextButton.styleFrom(
                       foregroundColor: Colors.red.shade700,
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      minimumSize: const Size(0, 28),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      minimumSize: const Size(0, 24),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     onPressed: onCancel,
-                    icon: const Icon(Icons.stop_circle_outlined, size: 15),
-                    label: const Text('중단', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    icon: const Icon(Icons.stop_circle_outlined, size: 14),
+                    label: const Text('중단', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
                   ),
                 ],
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 5),
             for (var i = 0; i < visibleCount; i++)
               Builder(builder: (context) {
                 final step = steps[i];
                 final isDone = i < activeStep;
                 final isExpanded = step.expanded;
                 return InkWell(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(6),
                   onTap: () {
                     if (onToggleStep != null) {
                       onToggleStep(i);
@@ -1824,22 +1827,23 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     }
                   },
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+                    padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 3),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
                             if (isDone)
-                              const Icon(Icons.check_circle, size: 16, color: kHangyeolPrimary)
+                              const Icon(Icons.check_circle, size: 15, color: kHangyeolPrimary)
                             else
-                              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-                            const SizedBox(width: 8),
+                              const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2)),
+                            const SizedBox(width: 6),
                             Expanded(
                               child: Text(
                                 '${i + 1}. ${step.title}',
                                 style: TextStyle(
-                                  fontSize: 12.5,
+                                  fontSize: 12,
+                                  height: 1.15,
                                   fontWeight: isDone ? FontWeight.w500 : FontWeight.w700,
                                   color: isDone ? Colors.black87 : kHangyeolInk,
                                 ),
@@ -1847,23 +1851,23 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                             ),
                             Text(
                               _formatDuration(step.durationMs),
-                              style: const TextStyle(fontSize: 11.5, color: Colors.black54, fontWeight: FontWeight.w600),
+                              style: const TextStyle(fontSize: 11, color: Colors.black54, fontWeight: FontWeight.w600),
                             ),
-                            const SizedBox(width: 4),
+                            const SizedBox(width: 3),
                             Icon(
                               isExpanded ? Icons.expand_less : Icons.expand_more,
-                              size: 16,
+                              size: 15,
                               color: Colors.black45,
                             ),
                           ],
                         ),
                         if (isExpanded) ...[
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 2),
                           Padding(
-                            padding: const EdgeInsets.only(left: 24, right: 8, bottom: 2),
+                            padding: const EdgeInsets.only(left: 22, right: 6, bottom: 1),
                             child: Text(
                               step.detail,
-                              style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+                              style: const TextStyle(fontSize: 11, height: 1.2, color: Colors.black54),
                             ),
                           ),
                         ],
@@ -1890,13 +1894,15 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     final totalText = totalMs > 0 ? ' · ${_formatDuration(totalMs)}' : '';
     return Card(
       key: const Key('ff-trace-steps-card'),
+      margin: EdgeInsets.zero,
       child: ExpansionTile(
         initiallyExpanded: false,
-        tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-        leading: const Icon(Icons.check_circle, size: 18, color: kHangyeolPrimary),
+        dense: true,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 10),
+        leading: const Icon(Icons.check_circle, size: 17, color: kHangyeolPrimary),
         title: Text(
           '탐색 · 검증 과정 완료 (${steps.length}단계$totalText)',
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
         ),
         children: [
           for (final raw in steps)
@@ -1908,53 +1914,53 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               final urls = (s['urls'] as List? ?? []).map((u) => '$u').where((u) => u.isNotEmpty).toList();
               return ExpansionTile(
                 dense: true,
-                tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-                childrenPadding: const EdgeInsets.fromLTRB(44, 0, 14, 8),
+                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                childrenPadding: const EdgeInsets.fromLTRB(40, 0, 12, 6),
                 leading: CircleAvatar(
-                  radius: 11,
+                  radius: 10,
                   backgroundColor: kHangyeolTint,
-                  child: Text('${s['stepNo'] ?? ''}', style: const TextStyle(fontSize: 10.5, color: kHangyeolPrimary, fontWeight: FontWeight.bold)),
+                  child: Text('${s['stepNo'] ?? ''}', style: const TextStyle(fontSize: 10, color: kHangyeolPrimary, fontWeight: FontWeight.bold)),
                 ),
                 title: Row(
                   children: [
                     Expanded(
                       child: Text(
                         '${s['toolLabel'] ?? s['toolName'] ?? ''}',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     if (dMs != null)
                       Text(
                         _formatDuration(dMs),
-                        style: const TextStyle(fontSize: 11, color: Colors.black54, fontWeight: FontWeight.w600),
+                        style: const TextStyle(fontSize: 10.5, color: Colors.black54, fontWeight: FontWeight.w600),
                       ),
                   ],
                 ),
                 subtitle: findingsSummary.isNotEmpty
-                    ? Text(findingsSummary, style: const TextStyle(fontSize: 11, color: Colors.black54), maxLines: 1, overflow: TextOverflow.ellipsis)
+                    ? Text(findingsSummary, style: const TextStyle(fontSize: 10.5, color: Colors.black54), maxLines: 1, overflow: TextOverflow.ellipsis)
                     : null,
                 children: [
                   if (querySummary.isNotEmpty)
                     Align(
                       alignment: Alignment.centerLeft,
-                      child: Text('질의: $querySummary', style: const TextStyle(fontSize: 11, color: Colors.black87)),
+                      child: Text('질의: $querySummary', style: const TextStyle(fontSize: 10.5, color: Colors.black87)),
                     ),
                   if (findingsSummary.isNotEmpty)
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text('결과: $findingsSummary', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Text('결과: $findingsSummary', style: const TextStyle(fontSize: 10.5, color: Colors.black54)),
                       ),
                     ),
                   for (final u in urls.take(3))
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton(
-                        style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 24), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 22), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                         onPressed: () => _openExternalUrl(u),
-                        child: Text(u, style: const TextStyle(fontSize: 10.5), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        child: Text(u, style: const TextStyle(fontSize: 10), maxLines: 1, overflow: TextOverflow.ellipsis),
                       ),
                     ),
                 ],
@@ -1976,15 +1982,22 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         return TextField(
           key: Key(fieldKey),
           controller: controller,
+          style: const TextStyle(fontSize: 13.5, height: 1.15),
           decoration: InputDecoration(
             labelText: labelText,
+            labelStyle: const TextStyle(fontSize: 12.5),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            suffixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 30),
             suffixIcon: value.text.isEmpty
                 ? null
                 : IconButton(
                     key: Key('$fieldKey-clear'),
                     tooltip: '입력 지우기',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.cancel, size: 18, color: kHangyeolMuted),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                    icon: const Icon(Icons.cancel, size: 16.5, color: kHangyeolMuted),
                     onPressed: controller.clear,
                   ),
           ),
@@ -1996,8 +2009,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   Widget _buildStage1InputCard() {
     return Card(
       key: _discInputKey,
+      margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(9),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2010,7 +2024,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     labelText: '지역 (예: 경북 의성)',
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
                   child: _buildClearableSearchField(
                     fieldKey: 'ff-crop',
@@ -2020,25 +2034,25 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             _buildClearableSearchField(
               fieldKey: 'ff-hint',
               controller: _hintCtrl,
               labelText: '보조 키워드 (선택, 예: 봉양면 · 명인)',
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             _buildClearableSearchField(
               fieldKey: 'ff-disc-exclude',
               controller: _discExcludeCtrl,
               labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 카페)',
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Wrap(
-              spacing: 6,
-              runSpacing: 6,
+              spacing: 5,
+              runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Text('검색 횟수:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                const Text('검색 횟수:', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                 for (final cnt in const [4, 6, 8])
                   hangyeolChoicePill(
                     label: '$cnt회',
@@ -2046,33 +2060,41 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     onSelected: (_) => setState(() => _discSearchCount = cnt),
                   ),
                 FilterChip(
-                  label: const Text('새로 조회'),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: const Text('새로 조회', style: TextStyle(fontSize: 11.5)),
                   selected: _discForceRefresh,
                   onSelected: (v) => setState(() => _discForceRefresh = v),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 7),
             Row(
               children: [
                 Expanded(
                   child: FilledButton.icon(
                     key: const Key('ff-discover-btn'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    ),
                     onPressed: !widget.canWrite ? null : _enqueueDiscover,
-                    icon: Icon(_queue.isBusy ? Icons.playlist_add : Icons.search),
+                    icon: Icon(_queue.isBusy ? Icons.playlist_add : Icons.search, size: 18),
                     label: Text(_queue.isBusy ? '발굴 대기열에 추가' : '대표 조직 발굴'),
                   ),
                 ),
                 if (_queue.runningItem?.type == FarmFinderJobType.discover) ...[
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   OutlinedButton.icon(
                     key: const Key('ff-discover-cancel-btn'),
                     style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       foregroundColor: Colors.red.shade700,
                       side: BorderSide(color: Colors.red.shade300),
                     ),
                     onPressed: _skipCurrentJob,
-                    icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                    icon: const Icon(Icons.stop_circle_outlined, size: 16),
                     label: const Text('중단'),
                   ),
                 ],
@@ -2113,20 +2135,20 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
             Card(
               color: const Color(0xfffff8e1),
               child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Text('${res['notice']}', style: const TextStyle(fontSize: 12, color: Color(0xff7a4f01))),
+                padding: const EdgeInsets.all(8),
+                child: Text('${res['notice']}', style: const TextStyle(fontSize: 11.5, height: 1.25, color: Color(0xff7a4f01))),
               ),
             ),
           Card(
             color: kHangyeolTint,
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(9),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
+                    spacing: 5,
+                    runSpacing: 4,
                     children: [
                       _badge(
                         res['stoppedByUser'] == true
@@ -2144,21 +2166,21 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                         _badge('토큰 ${usage['totalTokens']}', bg: Colors.white, fg: kHangyeolMuted),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Text('${res['overviewSummary'] ?? ''}', style: const TextStyle(fontSize: 13, color: kHangyeolInk)),
+                  const SizedBox(height: 4),
+                  Text('${res['overviewSummary'] ?? ''}', style: const TextStyle(fontSize: 12.5, height: 1.25, color: kHangyeolInk)),
                 ],
               ),
             ),
           ),
           _buildFeedbackCard(res: res, stageLabel: '1단계'),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
                 for (final t in types)
                   Padding(
-                    padding: const EdgeInsets.only(right: 6),
+                    padding: const EdgeInsets.only(right: 5),
                     child: hangyeolChoicePill(
                       label: t,
                       selected: _leaderFilter == t,
@@ -2168,12 +2190,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               ],
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           if (filtered.isEmpty)
             const Card(
               child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('조건에 맞는 대표 조직·농가가 없습니다.', textAlign: TextAlign.center),
+                padding: EdgeInsets.all(12),
+                child: Text('조건에 맞는 대표 조직·농가가 없습니다.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5)),
               ),
             ),
           for (final entry in filtered)
@@ -2184,22 +2206,23 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               final sourceUrl = (l['sourceUrl'] as String?) ?? '';
               final title = [l['cropGroupName'], l['farmName']].where((v) => v != null && v.toString().trim().isNotEmpty).join(' · ');
               return Card(
+                margin: const EdgeInsets.symmetric(vertical: 3),
                 child: Padding(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(9),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
                           _badge('${l['leaderType'] ?? '조직'}'),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 5),
                           if ((l['scaleOrBadge'] as String? ?? '').isNotEmpty)
                             _badge('${l['scaleOrBadge']}', bg: Colors.white, fg: kHangyeolMuted),
                         ],
                       ),
-                      const SizedBox(height: 6),
-                      Text(title.isEmpty ? '${l['sourceTitle'] ?? '검색 결과'}' : title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kHangyeolInk)),
                       const SizedBox(height: 4),
+                      Text(title.isEmpty ? '${l['sourceTitle'] ?? '검색 결과'}' : title, style: const TextStyle(fontSize: 14, height: 1.2, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+                      const SizedBox(height: 2),
                       Text(
                         [
                           if ((l['representative'] as String? ?? '').isNotEmpty) '대표: ${l['representative']}',
@@ -2207,26 +2230,32 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                           if ((l['subRegion'] as String? ?? '').isNotEmpty) '권역: ${l['subRegion']}',
                           if ((l['phone'] as String? ?? '').isNotEmpty) '전화: ${l['phone']}',
                         ].join('  |  '),
-                        style: const TextStyle(fontSize: 12, color: kHangyeolMuted),
+                        style: const TextStyle(fontSize: 11.5, height: 1.25, color: kHangyeolMuted),
                       ),
                       if ((l['summary'] as String? ?? '').isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text('${l['summary']}', style: const TextStyle(fontSize: 13)),
+                        const SizedBox(height: 4),
+                        Text('${l['summary']}', style: const TextStyle(fontSize: 12.5, height: 1.25)),
                       ],
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                       TextField(
                         controller: memoCtrl,
-                        decoration: const InputDecoration(labelText: '시트 저장용 메모 (선택)'),
+                        style: const TextStyle(fontSize: 12.5),
+                        decoration: const InputDecoration(
+                          labelText: '시트 저장용 메모 (선택)',
+                          labelStyle: TextStyle(fontSize: 12),
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        ),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                       Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
+                        spacing: 5,
+                        runSpacing: 4,
                         children: [
                           OutlinedButton.icon(
                             key: Key('ff-transfer-$idx'),
                             onPressed: () => _transferToTrace(l),
-                            icon: const Icon(Icons.pin_drop_outlined, size: 16),
+                            icon: const Icon(Icons.pin_drop_outlined, size: 15),
                             label: const Text('주소·연락처 추적'),
                           ),
                           FilledButton.tonalIcon(
@@ -2291,8 +2320,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   Widget _buildStage2InputCard() {
     return Card(
       key: _traceInputKey,
+      margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(9),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2301,7 +2331,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               controller: _traceGroupCtrl,
               labelText: '작목반 / 단체명',
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Row(
               children: [
                 Expanded(
@@ -2311,7 +2341,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     labelText: '농가명',
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
                   child: _buildClearableSearchField(
                     fieldKey: 'ff-trace-rep',
@@ -2321,7 +2351,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Row(
               children: [
                 Expanded(
@@ -2331,7 +2361,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     labelText: '지역 (예: 경북 의성)',
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
                   child: _buildClearableSearchField(
                     fieldKey: 'ff-trace-crop',
@@ -2341,31 +2371,31 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             _buildClearableSearchField(
               fieldKey: 'ff-trace-clues',
               controller: _traceCluesCtrl,
               labelText: '추가 단서 (선택)',
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             _buildClearableSearchField(
               fieldKey: 'ff-trace-url',
               controller: _traceUrlCtrl,
               labelText: '참고 URL (선택)',
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             _buildClearableSearchField(
               fieldKey: 'ff-trace-exclude',
               controller: _traceExcludeCtrl,
               labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 도매)',
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Wrap(
-              spacing: 6,
-              runSpacing: 6,
+              spacing: 5,
+              runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Text('검색 횟수:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                const Text('검색 횟수:', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                 for (final cnt in const [4, 6, 8])
                   hangyeolChoicePill(
                     label: '$cnt회',
@@ -2373,13 +2403,17 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     onSelected: (_) => setState(() => _traceSearchCount = cnt),
                   ),
                 FilterChip(
-                  label: const Text('새로 추적'),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: const Text('새로 추적', style: TextStyle(fontSize: 11.5)),
                   selected: _traceForceRefresh,
                   onSelected: (v) => setState(() => _traceForceRefresh = v),
                 ),
                 FilterChip(
                   key: const Key('ff-trace-agent-toggle'),
-                  label: const Text('AI 에이전트 루프'),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: const Text('AI 에이전트 루프', style: TextStyle(fontSize: 11.5)),
                   selected: _traceAgentLoop,
                   onSelected: (v) => setState(() {
                     _traceAgentManualOverride = true;
@@ -2388,27 +2422,33 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 7),
             Row(
               children: [
                 Expanded(
                   child: FilledButton.icon(
                     key: const Key('ff-trace-btn'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    ),
                     onPressed: !widget.canWrite ? null : _enqueueTrace,
-                    icon: Icon(_queue.isBusy ? Icons.playlist_add : Icons.location_searching),
+                    icon: Icon(_queue.isBusy ? Icons.playlist_add : Icons.location_searching, size: 18),
                     label: Text(_queue.isBusy ? '추적 대기열에 추가' : '주소·연락처 추적'),
                   ),
                 ),
                 if (_queue.runningItem?.type == FarmFinderJobType.trace) ...[
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   OutlinedButton.icon(
                     key: const Key('ff-trace-cancel-btn'),
                     style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       foregroundColor: Colors.red.shade700,
                       side: BorderSide(color: Colors.red.shade300),
                     ),
                     onPressed: _skipCurrentJob,
-                    icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                    icon: const Icon(Icons.stop_circle_outlined, size: 16),
                     label: const Text('중단'),
                   ),
                 ],
@@ -2772,14 +2812,14 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         Row(
           children: const [
             Expanded(
-              child: Text('농가 찾기', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+              child: Text('농가 찾기', style: TextStyle(fontSize: 16, height: 1.15, fontWeight: FontWeight.w700, color: kHangyeolInk)),
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Wrap(
-          spacing: 6,
-          runSpacing: 6,
+          spacing: 5,
+          runSpacing: 4,
           children: [
             hangyeolChoicePill(
               key: const Key('farmfinder-stage-map'),
@@ -2802,37 +2842,39 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
           ],
         ),
         if (!widget.canWrite && _stage != 2) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 5),
           Card(
             color: kHangyeolSurface,
+            margin: EdgeInsets.zero,
             child: const Padding(
-              padding: EdgeInsets.all(10),
+              padding: EdgeInsets.all(8),
               child: Text(
                 '열람 전용 계정(조회자)은 외부 API를 사용하는 농가 발굴·주소 추적·시트 저장을 실행할 수 없습니다.',
-                style: TextStyle(fontSize: 12, color: kHangyeolMuted),
+                style: TextStyle(fontSize: 11.5, height: 1.2, color: kHangyeolMuted),
               ),
             ),
           ),
         ],
         if (_config != null && envStatus['gemini'] != true && _stage != 2) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 5),
           Card(
             color: const Color(0xfffff8e1),
+            margin: EdgeInsets.zero,
             child: const Padding(
-              padding: EdgeInsets.all(10),
+              padding: EdgeInsets.all(8),
               child: Text(
                 'Gemini API 키가 아직 설정되지 않아 검색 원문/GAP 수집 정보 위주로 동작합니다. 설정 탭에서 키를 등록해 주세요.',
-                style: TextStyle(fontSize: 12, color: Color(0xff7a4f01)),
+                style: TextStyle(fontSize: 11.5, height: 1.2, color: Color(0xff7a4f01)),
               ),
             ),
           ),
         ],
         if (_error.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(_error, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
+          const SizedBox(height: 5),
+          Text(_error, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
         ],
         if (_queue.isBusy) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 5),
           const LinearProgressIndicator(),
         ],
       ],
@@ -2844,18 +2886,18 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       key: const Key('ff-wide-empty-result'),
       color: kHangyeolSurface,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 22),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.travel_explore_outlined, size: 32, color: kHangyeolMuted),
-            const SizedBox(height: 8),
+            const Icon(Icons.travel_explore_outlined, size: 30, color: kHangyeolMuted),
+            const SizedBox(height: 6),
             Text(
               _stage == 0
                   ? '왼쪽에서 지역·품목을 입력해 주산지 발굴을 실행하거나 기록을 선택하세요.'
                   : '왼쪽에서 농가·단체 정보를 입력해 주소 추적을 실행하거나 기록을 선택하세요.',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: kHangyeolMuted),
+              style: const TextStyle(fontSize: 12.5, color: kHangyeolMuted),
             ),
           ],
         ),
@@ -2883,14 +2925,14 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 constraints: const BoxConstraints(maxWidth: 1120),
                 child: ListView(
                   controller: _scrollCtrl,
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 48),
+                  padding: const EdgeInsets.fromLTRB(10, 6, 10, 36),
                   children: [
                     _buildHeaderSection(envStatus),
                     if (isRunning) ...[
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                       _buildCompactRunningBanner(),
                     ],
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     FarmFinderProductionMapPanel(
                       client: widget.client,
                       kosisConfigured: envStatus['kosis'] == true,
@@ -2910,12 +2952,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 1280),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _buildHeaderSection(envStatus),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       Expanded(
                         child: Row(
                           key: const Key('ff-wide-two-column'),
@@ -2925,26 +2967,26 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                               flex: 42,
                               child: ListView(
                                 controller: _scrollCtrl,
-                                padding: const EdgeInsets.only(bottom: 36),
+                                padding: const EdgeInsets.only(bottom: 30),
                                 children: [
                                   _stage == 0 ? _buildStage1InputCard() : _buildStage2InputCard(),
                                   if (hasQueueCard) ...[
-                                    const SizedBox(height: 8),
-                                    _buildQueueListCard(maxListHeight: 360),
+                                    const SizedBox(height: 6),
+                                    _buildQueueListCard(maxListHeight: 380),
                                   ],
                                 ],
                               ),
                             ),
-                            const SizedBox(width: 14),
+                            const SizedBox(width: 12),
                             Expanded(
                               flex: 58,
                               child: ListView(
                                 controller: _resultScrollCtrl,
-                                padding: const EdgeInsets.only(bottom: 36),
+                                padding: const EdgeInsets.only(bottom: 30),
                                 children: [
                                   if (isRunning) ...[
                                     _buildLiveProgressCard(),
-                                    if (hasActiveResult) const SizedBox(height: 8),
+                                    if (hasActiveResult) const SizedBox(height: 6),
                                   ],
                                   if (hasActiveResult)
                                     (_stage == 0 ? _buildStage1ResultSection() : _buildStage2ResultSection())
@@ -2970,23 +3012,23 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               constraints: const BoxConstraints(maxWidth: 720),
               child: SingleChildScrollView(
                 controller: _scrollCtrl,
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 48),
+                padding: const EdgeInsets.fromLTRB(10, 6, 10, 36),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildHeaderSection(envStatus),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     _stage == 0 ? _buildStage1InputCard() : _buildStage2InputCard(),
                     if (hasQueueCard) ...[
-                      const SizedBox(height: 8),
-                      _buildQueueListCard(maxListHeight: 220),
+                      const SizedBox(height: 6),
+                      _buildQueueListCard(maxListHeight: 260),
                     ],
                     if (isRunning) ...[
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                       _buildLiveProgressCard(),
                     ],
                     if (hasActiveResult) ...[
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                       _stage == 0 ? _buildStage1ResultSection() : _buildStage2ResultSection(),
                     ],
                   ],

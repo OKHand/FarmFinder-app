@@ -30,6 +30,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _discoverExtraKeywordsCtrl = TextEditingController();
   final _discoverNaverKeywordsCtrl = TextEditingController();
   final _traceKeywordsCtrl = TextEditingController();
+  final _discoverEngineOrderCtrl = TextEditingController();
   final _traceEngineOrderCtrl = TextEditingController();
   final _webhookCtrl = TextEditingController();
   final _searxngUrlCtrl = TextEditingController();
@@ -85,6 +86,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     _discoverExtraKeywordsCtrl.dispose();
     _discoverNaverKeywordsCtrl.dispose();
     _traceKeywordsCtrl.dispose();
+    _discoverEngineOrderCtrl.dispose();
     _traceEngineOrderCtrl.dispose();
     _webhookCtrl.dispose();
     _searxngUrlCtrl.dispose();
@@ -140,6 +142,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _discoverExtraKeywordsCtrl.text = (cfg['discoverExtraKeywords'] as String?) ?? '공선출하회 영농조합 명인';
       _discoverNaverKeywordsCtrl.text = (cfg['discoverNaverKeywords'] as String?) ?? '작목반 농원';
       _traceKeywordsCtrl.text = (cfg['traceKeywords'] as String?) ?? '주소 연락처 전화';
+      _discoverEngineOrderCtrl.text = (cfg['discoverEngineOrder'] as String?) ?? '';
       _traceEngineOrderCtrl.text = (cfg['traceEngineOrder'] as String?) ?? '';
       _traceAgentMode = (cfg['traceAgentMode'] as String?) == 'agent' ? 'agent' : 'rule';
       _searxngUrlCtrl.text = (cfg['searxngUrl'] as String?) ?? '';
@@ -164,6 +167,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
         'discoverNaverKeywords': _discoverNaverKeywordsCtrl.text.trim(),
         'traceKeywords': _traceKeywordsCtrl.text.trim(),
         'traceAgentMode': _traceAgentMode,
+        'discoverEngineOrder': _discoverEngineOrderCtrl.text.trim(),
         'traceEngineOrder': _traceEngineOrderCtrl.text.trim(),
         if (_clearSearxng) 'clearSearxng': true else if (_searxngUrlCtrl.text.trim().isNotEmpty) 'searxngUrl': _searxngUrlCtrl.text.trim(),
         if (_clearWebhook) 'clearWebhook': true else if (_webhookCtrl.text.trim().isNotEmpty) 'webhookUrl': _webhookCtrl.text.trim(),
@@ -262,10 +266,12 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
 
   void _applyLogRecommendations() {
     final recs = Map<String, dynamic>.from(_logAnalysis?['recommendations'] as Map? ?? {});
+    final discOrderStr = '${recs['recommendedDiscoverEngineOrderString'] ?? ''}'.trim();
     final orderStr = '${recs['recommendedEngineOrderString'] ?? ''}'.trim();
     final discKw = '${recs['recommendedDiscoverKeywords'] ?? ''}'.trim();
     final traceKw = '${recs['recommendedTraceKeywords'] ?? ''}'.trim();
     setState(() {
+      if (discOrderStr.isNotEmpty) _discoverEngineOrderCtrl.text = discOrderStr;
       if (orderStr.isNotEmpty) _traceEngineOrderCtrl.text = orderStr;
       if (discKw.isNotEmpty) _discoverKeywordsCtrl.text = discKw;
       if (traceKw.isNotEmpty) _traceKeywordsCtrl.text = traceKw;
@@ -445,8 +451,13 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
               ),
             ],
             const SizedBox(height: 8),
+            if ('${recs['recommendedDiscoverEngineOrderString'] ?? ''}'.trim().isNotEmpty)
+              Text(
+                '추천 발굴 엔진 순서: ${recs['recommendedDiscoverEngineOrderString'] ?? ''}',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolPrimary),
+              ),
             Text(
-              '추천 엔진 순서: ${recs['recommendedEngineOrderString'] ?? ''}',
+              '추천 추적 엔진 순서: ${recs['recommendedEngineOrderString'] ?? ''}',
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolPrimary),
             ),
             const SizedBox(height: 8),
@@ -718,6 +729,15 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                       onSelected: _busy ? null : (_) => setState(() => _traceAgentMode = 'agent'),
                     ),
                   ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('ff-setting-discover-engine-order'),
+                  controller: _discoverEngineOrderCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '주산지 발굴 엔진 우선순서 (비우면 자동 기본 순서)',
+                    hintText: '예: naver,tavily,google_rss,serper,searxng',
+                  ),
                 ),
                 const SizedBox(height: 10),
                 TextField(

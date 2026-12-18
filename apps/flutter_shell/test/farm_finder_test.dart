@@ -953,6 +953,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(find.byKey(const Key('ff-settings-daily-report')), 250, scrollable: settingsScroll);
+    await tester.ensureVisible(find.byKey(const Key('ff-settings-daily-report')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ff-settings-daily-report')));
     await tester.pumpAndSettle();
 
