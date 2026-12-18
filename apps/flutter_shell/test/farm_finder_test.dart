@@ -1329,4 +1329,108 @@ void main() {
     expect(find.text('네이버 지도'), findsOneWidget);
     expect(find.text('map.naver.com'), findsOneWidget);
   });
+
+  testWidgets('AI agent loop ON/OFF toggle sends agentMode and syncs immediately when returning from Settings', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    var serverAgentMode = 'rule';
+    final sentAgentModes = <String>[];
+    final client = _FakeClient()..token = 'b' * 64;
+    addTearDown(client.close);
+    client.callOverride = (action, params) async {
+      if (action == 'farmfinder.config') {
+        return {
+          'googleSheetId': 'sheet-1',
+          'googleSheetTab': '탐색결과',
+          'sheetUrl': 'https://docs.google.com/spreadsheets/d/sheet-1',
+          'geminiModel': 'gemini-2.5-flash',
+          'traceAgentMode': serverAgentMode,
+          'webhookConfigured': true,
+          'canWrite': true,
+          'envStatus': {'gemini': true, 'naver': true, 'gap': true, 'juso': true, 'sheets': true},
+        };
+      }
+      if (action == 'farmfinder.trace') {
+        final am = '${params?['agentMode'] ?? ''}';
+        sentAgentModes.add(am);
+        return {
+          'modeUsed': 'eco',
+          'traceId': 'trc-am-${sentAgentModes.length}',
+          'algoVersion': 'ff-algo-2.0',
+          'planId': am == 'agent' ? 'farm_v2+agent' : 'farm_v2',
+          'agentModeUsed': am,
+          'inputSummary': '하늘농원',
+          'summary': '추적 완료',
+          'candidates': [],
+          'verifiedAddresses': [],
+          'traceSteps': [],
+          'fromCache': false,
+          'usageSummary': {'geminiCalls': 1, 'externalCalls': 1, 'totalTokens': 300},
+        };
+      }
+      return {};
+    };
+
+    var refreshToken = 0;
+    late StateSetter hostSetState;
+    await tester.pumpWidget(MaterialApp(
+      home: StatefulBuilder(
+        builder: (context, setState) {
+          hostSetState = setState;
+          return Scaffold(
+            body: FarmFinderPage(
+              client: client,
+              onAuthError: (_) async {},
+              canWrite: true,
+              canManage: true,
+              queueCooldown: Duration.zero,
+              queueSkipCooldown: Duration.zero,
+              configRefreshToken: refreshToken,
+            ),
+          );
+        },
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
+    await tester.pumpAndSettle();
+
+    // Initially OFF ('rule') from server config
+    var chip = tester.widget<FilterChip>(find.byKey(const Key('ff-trace-agent-toggle')));
+    expect(chip.selected, isFalse);
+
+    await tester.enterText(find.byKey(const Key('ff-trace-farm')), '하늘농원');
+    await tester.enterText(find.byKey(const Key('ff-trace-region')), '충남 청양');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+    expect(sentAgentModes.last, 'rule');
+    expect(find.text('규칙 꼬리물기'), findsOneWidget);
+
+    // Toggle ON directly on Stage 2 chip -> sends 'agent'
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-agent-toggle')));
+    await tester.tap(find.byKey(const Key('ff-trace-agent-toggle')));
+    await tester.pumpAndSettle();
+    chip = tester.widget<FilterChip>(find.byKey(const Key('ff-trace-agent-toggle')));
+    expect(chip.selected, isTrue);
+
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+    expect(sentAgentModes.last, 'agent');
+    expect(find.text('AI 에이전트'), findsOneWidget);
+
+    // Simulate user changing Settings back to 'rule' and returning (configRefreshToken++)
+    serverAgentMode = 'rule';
+    hostSetState(() => refreshToken++);
+    await tester.pumpAndSettle();
+    chip = tester.widget<FilterChip>(find.byKey(const Key('ff-trace-agent-toggle')));
+    expect(chip.selected, isFalse);
+  });
 }
+

@@ -87,6 +87,7 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
   bool _busy = false;
   bool _polling = false;
   bool _openingSheet = false;
+  int _configRefreshToken = 0;
   String _error = '';
 
   @override
@@ -285,10 +286,10 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
     }
   }
 
-  void _openSettings() {
+  Future<void> _openSettings() async {
     final client = _client;
     if (client == null) return;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => FarmFinderSettingsPage(
           client: client,
@@ -297,6 +298,9 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
         ),
       ),
     );
+    if (mounted) {
+      setState(() => _configRefreshToken++);
+    }
   }
 
   Future<void> _openSavedSheet() async {
@@ -576,6 +580,7 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
                 onAuthError: _handle,
                 canWrite: canWrite,
                 canManage: manage,
+                configRefreshToken: _configRefreshToken,
               ),
             ),
           ],

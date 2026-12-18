@@ -19,6 +19,7 @@ class FarmFinderPage extends StatefulWidget {
     this.queueCooldown = const Duration(milliseconds: 1200),
     this.queueSkipCooldown = const Duration(milliseconds: 2500),
     this.historyStore,
+    this.configRefreshToken = 0,
   });
 
   final AppsScriptPlatformClient client;
@@ -28,6 +29,7 @@ class FarmFinderPage extends StatefulWidget {
   final Duration queueCooldown;
   final Duration queueSkipCooldown;
   final FarmFinderHistoryStore? historyStore;
+  final int configRefreshToken;
 
   @override
   State<FarmFinderPage> createState() => _FarmFinderPageState();
@@ -264,14 +266,25 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     }
   }
 
-  Future<void> _loadConfig() async {
+  @override
+  void didUpdateWidget(covariant FarmFinderPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.configRefreshToken != widget.configRefreshToken) {
+      _loadConfig(syncAgentFromSettings: true);
+    }
+  }
+
+  Future<void> _loadConfig({bool syncAgentFromSettings = false}) async {
     try {
       final cfg = await widget.client.call('farmfinder.config');
       if (mounted) {
         setState(() {
           _config = cfg;
-          if (!_traceAgentManualOverride) {
+          if (syncAgentFromSettings || !_traceAgentManualOverride) {
             _traceAgentLoop = (cfg['traceAgentMode'] as String?) == 'agent';
+            if (syncAgentFromSettings) {
+              _traceAgentManualOverride = false;
+            }
           }
         });
       }
@@ -2420,8 +2433,20 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                       if (res['partialSearch'] == true && res['stoppedByUser'] != true)
                         _badge('부분 검색', bg: const Color(0xfffff3cd), fg: const Color(0xff8a5a00)),
                       _badge('Gemini ${usage['geminiCalls'] ?? 0}회 · 외부 ${usage['externalCalls'] ?? 0}회', bg: Colors.white, fg: kHangyeolInk),
-                      if ((res['planId'] as String? ?? '').isNotEmpty)
+                      if ((res['planId'] as String? ?? '').isNotEmpty) ...[
+                        _badge(
+                          (res['agentModeUsed'] == 'agent' || (res['planId'] as String? ?? '').endsWith('+agent'))
+                              ? 'AI 에이전트'
+                              : '규칙 꼬리물기',
+                          bg: (res['agentModeUsed'] == 'agent' || (res['planId'] as String? ?? '').endsWith('+agent'))
+                              ? kHangyeolTint
+                              : Colors.white,
+                          fg: (res['agentModeUsed'] == 'agent' || (res['planId'] as String? ?? '').endsWith('+agent'))
+                              ? kHangyeolPrimary
+                              : kHangyeolMuted,
+                        ),
                         _badge('전략 ${res['planId']}', bg: Colors.white, fg: kHangyeolMuted),
+                      ],
                       if ((usage['totalTokens'] as num? ?? 0) > 0)
                         _badge('토큰 ${usage['totalTokens']}', bg: Colors.white, fg: kHangyeolMuted),
                       if (verified.isNotEmpty) _badge('행안부 확인 ${verified.length}건'),
