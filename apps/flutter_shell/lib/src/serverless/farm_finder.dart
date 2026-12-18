@@ -146,6 +146,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
 
   int _stage = 0; // 0: Stage 1 Discovery, 1: Stage 2 Trace
   final _scrollCtrl = ScrollController();
+  final _resultScrollCtrl = ScrollController();
+  final _queueScrollCtrl = ScrollController();
   final _discInputKey = GlobalKey();
   final _traceInputKey = GlobalKey();
   Map<String, dynamic>? _config;
@@ -225,6 +227,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     _traceUrlCtrl.dispose();
     _traceExcludeCtrl.dispose();
     _scrollCtrl.dispose();
+    _resultScrollCtrl.dispose();
+    _queueScrollCtrl.dispose();
     for (final c in _leaderMemoCtrls.values) {
       c.dispose();
     }
@@ -821,23 +825,26 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   }
 
   Widget _answerFields(_FeedbackDraft draft, {String original = ''}) {
-    return ExpansionTile(
-      tilePadding: EdgeInsets.zero,
-      title: const Text('정답 주소 및 출처 입력', style: TextStyle(fontSize: 13)),
-      children: [
-        if (original.isNotEmpty) Text('채점 대상 원본 · $original'),
-        TextField(
-          controller: draft.correctAddress,
-          maxLength: 160,
-          decoration: const InputDecoration(labelText: '직접 확인한 정답 주소 (선택)'),
-        ),
-        TextField(
-          controller: draft.evidenceUrl,
-          keyboardType: TextInputType.url,
-          maxLength: 500,
-          decoration: const InputDecoration(labelText: '확인한 출처 URL (선택)'),
-        ),
-      ],
+    return Material(
+      type: MaterialType.transparency,
+      child: ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: const Text('정답 주소 및 출처 입력', style: TextStyle(fontSize: 13)),
+        children: [
+          if (original.isNotEmpty) Text('채점 대상 원본 · $original'),
+          TextField(
+            controller: draft.correctAddress,
+            maxLength: 160,
+            decoration: const InputDecoration(labelText: '직접 확인한 정답 주소 (선택)'),
+          ),
+          TextField(
+            controller: draft.evidenceUrl,
+            keyboardType: TextInputType.url,
+            maxLength: 500,
+            decoration: const InputDecoration(labelText: '확인한 출처 URL (선택)'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1596,11 +1603,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     });
   }
 
-  Widget _buildQueueSection() {
+  Widget _buildQueueListCard({double maxListHeight = 220}) {
     final items = _queue.items;
     if (items.isEmpty) return const SizedBox.shrink();
     final running = _queue.runningItem;
     final showQueueCard = items.length > 1 || running == null;
+    if (!showQueueCard) return const SizedBox.shrink();
 
     final cancelledCount =
         items.where((it) => it.status == FarmFinderJobStatus.cancelled).length;
@@ -1613,96 +1621,142 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       if (cancelledCount > 0) '중단 $cancelledCount',
     ];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (showQueueCard)
-          Card(
-            key: const Key('ff-queue-card'),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.history, size: 18, color: kHangyeolPrimary),
-                      const SizedBox(width: 6),
-                      const Text(
-                        '검색 기록 · 대기열',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          summaryParts.join(' · '),
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
-                        ),
-                      ),
-                      IconButton(
-                        key: const Key('ff-queue-sync-remote'),
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                        padding: EdgeInsets.zero,
-                        tooltip: '다른 기기 검색 기록 동기화',
-                        onPressed: _queue.isRemoteSyncing
-                            ? null
-                            : () => unawaited(_queue.syncFromRemote(force: true)),
-                        icon: _queue.isRemoteSyncing
-                            ? const SizedBox(
-                                width: 15,
-                                height: 15,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.sync, size: 18, color: kHangyeolMuted),
-                      ),
-                      if (_queue.finishedCount > 0)
-                        TextButton(
-                          key: const Key('ff-queue-clear-done'),
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            minimumSize: const Size(0, 28),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          onPressed: _clearFinishedQueue,
-                          child: const Text('기록 정리', style: TextStyle(fontSize: 12)),
-                        ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                        padding: EdgeInsets.zero,
-                        tooltip: _queueExpanded ? '대기열 접기' : '대기열 펼치기',
-                        onPressed: () => setState(() => _queueExpanded = !_queueExpanded),
-                        icon: Icon(
-                          _queueExpanded ? Icons.expand_less : Icons.expand_more,
-                          size: 20,
-                          color: kHangyeolMuted,
-                        ),
-                      ),
-                    ],
+    return Card(
+      key: const Key('ff-queue-card'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.history, size: 18, color: kHangyeolPrimary),
+                const SizedBox(width: 6),
+                const Text(
+                  '검색 기록 · 대기열',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    summaryParts.join(' · '),
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
                   ),
-                  if (_queueExpanded) ...[
-                    const SizedBox(height: 6),
-                    for (var i = 0; i < items.length; i++)
-                      _buildQueueItemTile(items[i], i),
-                  ],
-                ],
+                ),
+                IconButton(
+                  key: const Key('ff-queue-sync-remote'),
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  padding: EdgeInsets.zero,
+                  tooltip: '다른 기기 검색 기록 동기화',
+                  onPressed: _queue.isRemoteSyncing
+                      ? null
+                      : () => unawaited(_queue.syncFromRemote(force: true)),
+                  icon: _queue.isRemoteSyncing
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.sync, size: 18, color: kHangyeolMuted),
+                ),
+                if (_queue.finishedCount > 0)
+                  TextButton(
+                    key: const Key('ff-queue-clear-done'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: _clearFinishedQueue,
+                    child: const Text('기록 정리', style: TextStyle(fontSize: 12)),
+                  ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  padding: EdgeInsets.zero,
+                  tooltip: _queueExpanded ? '대기열 접기' : '대기열 펼치기',
+                  onPressed: () => setState(() => _queueExpanded = !_queueExpanded),
+                  icon: Icon(
+                    _queueExpanded ? Icons.expand_less : Icons.expand_more,
+                    size: 20,
+                    color: kHangyeolMuted,
+                  ),
+                ),
+              ],
+            ),
+            if (_queueExpanded) ...[
+              const SizedBox(height: 6),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxListHeight),
+                child: Scrollbar(
+                  controller: _queueScrollCtrl,
+                  thumbVisibility: items.length > 4,
+                  child: ListView.builder(
+                    controller: _queueScrollCtrl,
+                    shrinkWrap: true,
+                    primary: false,
+                    itemCount: items.length,
+                    itemBuilder: (context, i) => _buildQueueItemTile(items[i], i),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLiveProgressCard() {
+    final running = _queue.runningItem;
+    if (running == null) return const SizedBox.shrink();
+    return _buildLiveProgressSection(
+      _queue.liveSteps,
+      _queue.activeStep,
+      _queue.elapsedMs,
+      headerTitle: '${running.stageLabel} · ${running.title}',
+      onCancel: _skipCurrentJob,
+      onToggleStep: _queue.toggleStepExpanded,
+    );
+  }
+
+  Widget _buildCompactRunningBanner() {
+    final running = _queue.runningItem;
+    if (running == null) return const SizedBox.shrink();
+    return Card(
+      key: const Key('ff-map-running-banner'),
+      color: kHangyeolTint,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '검색 진행 중 · ${running.stageLabel} · ${running.title}',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolInk),
               ),
             ),
-          ),
-        if (running != null) ...[
-          if (showQueueCard) const SizedBox(height: 6),
-          _buildLiveProgressSection(
-            _queue.liveSteps,
-            _queue.activeStep,
-            _queue.elapsedMs,
-            headerTitle: '${running.stageLabel} · ${running.title}',
-            onCancel: _skipCurrentJob,
-            onToggleStep: _queue.toggleStepExpanded,
-          ),
-        ],
-      ],
+            TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: const Size(0, 28),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () => _selectQueueItem(running),
+              child: const Text('보기', style: TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1939,10 +1993,102 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     );
   }
 
-  Widget _buildStage1() {
+  Widget _buildStage1InputCard() {
+    return Card(
+      key: _discInputKey,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: _buildClearableSearchField(
+                    fieldKey: 'ff-region',
+                    controller: _regionCtrl,
+                    labelText: '지역 (예: 경북 의성)',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildClearableSearchField(
+                    fieldKey: 'ff-crop',
+                    controller: _cropCtrl,
+                    labelText: '품목 (예: 사과)',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _buildClearableSearchField(
+              fieldKey: 'ff-hint',
+              controller: _hintCtrl,
+              labelText: '보조 키워드 (선택, 예: 봉양면 · 명인)',
+            ),
+            const SizedBox(height: 8),
+            _buildClearableSearchField(
+              fieldKey: 'ff-disc-exclude',
+              controller: _discExcludeCtrl,
+              labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 카페)',
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('검색 횟수:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                for (final cnt in const [4, 6, 8])
+                  hangyeolChoicePill(
+                    label: '$cnt회',
+                    selected: _discSearchCount == cnt,
+                    onSelected: (_) => setState(() => _discSearchCount = cnt),
+                  ),
+                FilterChip(
+                  label: const Text('새로 조회'),
+                  selected: _discForceRefresh,
+                  onSelected: (v) => setState(() => _discForceRefresh = v),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    key: const Key('ff-discover-btn'),
+                    onPressed: !widget.canWrite ? null : _enqueueDiscover,
+                    icon: Icon(_queue.isBusy ? Icons.playlist_add : Icons.search),
+                    label: Text(_queue.isBusy ? '발굴 대기열에 추가' : '대표 조직 발굴'),
+                  ),
+                ),
+                if (_queue.runningItem?.type == FarmFinderJobType.discover) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    key: const Key('ff-discover-cancel-btn'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red.shade700,
+                      side: BorderSide(color: Colors.red.shade300),
+                    ),
+                    onPressed: _skipCurrentJob,
+                    icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                    label: const Text('중단'),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStage1ResultSection() {
     final res = _discResult;
+    if (res == null) return const SizedBox.shrink();
     final leaders = List<Map<String, dynamic>>.from(
-      (res?['leaders'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+      (res['leaders'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
     );
     final types = <String>{'전체'};
     for (final l in leaders) {
@@ -1953,110 +2099,16 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       if (_leaderFilter == '전체') return true;
       return (e.value['leaderType'] as String? ?? '').trim() == _leaderFilter;
     }).toList();
-    final usage = Map<String, dynamic>.from(res?['usageSummary'] as Map? ?? {});
+    final usage = Map<String, dynamic>.from(res['usageSummary'] as Map? ?? {});
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card(
-          key: _discInputKey,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildClearableSearchField(
-                        fieldKey: 'ff-region',
-                        controller: _regionCtrl,
-                        labelText: '지역 (예: 경북 의성)',
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _buildClearableSearchField(
-                        fieldKey: 'ff-crop',
-                        controller: _cropCtrl,
-                        labelText: '품목 (예: 사과)',
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                _buildClearableSearchField(
-                  fieldKey: 'ff-hint',
-                  controller: _hintCtrl,
-                  labelText: '보조 키워드 (선택, 예: 봉양면 · 명인)',
-                ),
-                const SizedBox(height: 8),
-                _buildClearableSearchField(
-                  fieldKey: 'ff-disc-exclude',
-                  controller: _discExcludeCtrl,
-                  labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 카페)',
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text('검색 횟수:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                    for (final cnt in const [4, 6, 8])
-                      hangyeolChoicePill(
-                        label: '$cnt회',
-                        selected: _discSearchCount == cnt,
-                        onSelected: (_) => setState(() => _discSearchCount = cnt),
-                      ),
-                    FilterChip(
-                      label: const Text('새로 조회'),
-                      selected: _discForceRefresh,
-                      onSelected: (v) => setState(() => _discForceRefresh = v),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        key: const Key('ff-discover-btn'),
-                        onPressed: !widget.canWrite ? null : _enqueueDiscover,
-                        icon: Icon(_queue.isBusy ? Icons.playlist_add : Icons.search),
-                        label: Text(_queue.isBusy ? '1단계 대기열에 추가' : '대표 조직 발굴'),
-                      ),
-                    ),
-                    if (_queue.runningItem?.type == FarmFinderJobType.discover) ...[
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        key: const Key('ff-discover-cancel-btn'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.red.shade700,
-                          side: BorderSide(color: Colors.red.shade300),
-                        ),
-                        onPressed: _skipCurrentJob,
-                        icon: const Icon(Icons.stop_circle_outlined, size: 18),
-                        label: const Text('중단'),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
+        _buildPendingAnalysisBanner(
+          res: res,
+          item: _findQueueItemById(_selectedDiscJobId),
+          stageKey: 'disc',
         ),
-        if (res != null) ...[
-          const SizedBox(height: 8),
-          _buildTraceStepsSection(
-            res['traceSteps'] as List? ?? [],
-            totalDurationMs: usage['totalDurationMs'] is num ? (usage['totalDurationMs'] as num).toInt() : null,
-          ),
-          _buildPendingAnalysisBanner(
-            res: res,
-            item: _findQueueItemById(_selectedDiscJobId),
-            stageKey: 'disc',
-          ),
           if ((res['notice'] as String? ?? '').isNotEmpty)
             Card(
               color: const Color(0xfffff8e1),
@@ -2175,7 +2227,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                             key: Key('ff-transfer-$idx'),
                             onPressed: () => _transferToTrace(l),
                             icon: const Icon(Icons.pin_drop_outlined, size: 16),
-                            label: const Text('2단계 주소 추적'),
+                            label: const Text('주소·연락처 추적'),
                           ),
                           FilledButton.tonalIcon(
                             key: Key('ff-save-leader-$idx'),
@@ -2190,7 +2242,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                                         'cropItem': (l['cropItem'] as String?) ?? '',
                                         'roadAddress': (l['subRegion'] as String?) ?? '',
                                         'phone': (l['phone'] as String?) ?? '',
-                                        'verificationStatus': '1단계 요약',
+                                        'verificationStatus': '주산지 발굴 요약',
                                         'reasoningSummary': (l['summary'] as String?) ?? '',
                                         'sourceUrls': sourceUrl,
                                         'memo': memoCtrl.text.trim(),
@@ -2227,164 +2279,164 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 ),
               );
             }),
-        ],
+        const SizedBox(height: 8),
+        _buildTraceStepsSection(
+          res['traceSteps'] as List? ?? [],
+          totalDurationMs: usage['totalDurationMs'] is num ? (usage['totalDurationMs'] as num).toInt() : null,
+        ),
       ],
     );
   }
 
-  Widget _buildStage2() {
+  Widget _buildStage2InputCard() {
+    return Card(
+      key: _traceInputKey,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildClearableSearchField(
+              fieldKey: 'ff-trace-group',
+              controller: _traceGroupCtrl,
+              labelText: '작목반 / 단체명',
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildClearableSearchField(
+                    fieldKey: 'ff-trace-farm',
+                    controller: _traceFarmCtrl,
+                    labelText: '농가명',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildClearableSearchField(
+                    fieldKey: 'ff-trace-rep',
+                    controller: _traceRepCtrl,
+                    labelText: '대표자',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildClearableSearchField(
+                    fieldKey: 'ff-trace-region',
+                    controller: _traceRegionCtrl,
+                    labelText: '지역 (예: 경북 의성)',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildClearableSearchField(
+                    fieldKey: 'ff-trace-crop',
+                    controller: _traceCropCtrl,
+                    labelText: '품목',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _buildClearableSearchField(
+              fieldKey: 'ff-trace-clues',
+              controller: _traceCluesCtrl,
+              labelText: '추가 단서 (선택)',
+            ),
+            const SizedBox(height: 8),
+            _buildClearableSearchField(
+              fieldKey: 'ff-trace-url',
+              controller: _traceUrlCtrl,
+              labelText: '참고 URL (선택)',
+            ),
+            const SizedBox(height: 8),
+            _buildClearableSearchField(
+              fieldKey: 'ff-trace-exclude',
+              controller: _traceExcludeCtrl,
+              labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 도매)',
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('검색 횟수:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                for (final cnt in const [4, 6, 8])
+                  hangyeolChoicePill(
+                    label: '$cnt회',
+                    selected: _traceSearchCount == cnt,
+                    onSelected: (_) => setState(() => _traceSearchCount = cnt),
+                  ),
+                FilterChip(
+                  label: const Text('새로 추적'),
+                  selected: _traceForceRefresh,
+                  onSelected: (v) => setState(() => _traceForceRefresh = v),
+                ),
+                FilterChip(
+                  key: const Key('ff-trace-agent-toggle'),
+                  label: const Text('AI 에이전트 루프'),
+                  selected: _traceAgentLoop,
+                  onSelected: (v) => setState(() {
+                    _traceAgentManualOverride = true;
+                    _traceAgentLoop = v;
+                  }),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    key: const Key('ff-trace-btn'),
+                    onPressed: !widget.canWrite ? null : _enqueueTrace,
+                    icon: Icon(_queue.isBusy ? Icons.playlist_add : Icons.location_searching),
+                    label: Text(_queue.isBusy ? '추적 대기열에 추가' : '주소·연락처 추적'),
+                  ),
+                ),
+                if (_queue.runningItem?.type == FarmFinderJobType.trace) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    key: const Key('ff-trace-cancel-btn'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red.shade700,
+                      side: BorderSide(color: Colors.red.shade300),
+                    ),
+                    onPressed: _skipCurrentJob,
+                    icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                    label: const Text('중단'),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStage2ResultSection() {
     final res = _traceResult;
+    if (res == null) return const SizedBox.shrink();
     final previous = _findQueueItemById(_selectedTraceJobId);
-    final usage = Map<String, dynamic>.from(res?['usageSummary'] as Map? ?? {});
+    final usage = Map<String, dynamic>.from(res['usageSummary'] as Map? ?? {});
     final verified = List<Map<String, dynamic>>.from(
-      (res?['verifiedAddresses'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+      (res['verifiedAddresses'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
     );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card(
-          key: _traceInputKey,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildClearableSearchField(
-                  fieldKey: 'ff-trace-group',
-                  controller: _traceGroupCtrl,
-                  labelText: '작목반 / 단체명',
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildClearableSearchField(
-                        fieldKey: 'ff-trace-farm',
-                        controller: _traceFarmCtrl,
-                        labelText: '농가명',
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _buildClearableSearchField(
-                        fieldKey: 'ff-trace-rep',
-                        controller: _traceRepCtrl,
-                        labelText: '대표자',
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildClearableSearchField(
-                        fieldKey: 'ff-trace-region',
-                        controller: _traceRegionCtrl,
-                        labelText: '지역 (예: 경북 의성)',
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _buildClearableSearchField(
-                        fieldKey: 'ff-trace-crop',
-                        controller: _traceCropCtrl,
-                        labelText: '품목',
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                _buildClearableSearchField(
-                  fieldKey: 'ff-trace-clues',
-                  controller: _traceCluesCtrl,
-                  labelText: '추가 단서 (선택)',
-                ),
-                const SizedBox(height: 8),
-                _buildClearableSearchField(
-                  fieldKey: 'ff-trace-url',
-                  controller: _traceUrlCtrl,
-                  labelText: '참고 URL (선택)',
-                ),
-                const SizedBox(height: 8),
-                _buildClearableSearchField(
-                  fieldKey: 'ff-trace-exclude',
-                  controller: _traceExcludeCtrl,
-                  labelText: '제외 키워드 (선택, 예: 스마트스토어, 쿠팡, 도매)',
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text('검색 횟수:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                    for (final cnt in const [4, 6, 8])
-                      hangyeolChoicePill(
-                        label: '$cnt회',
-                        selected: _traceSearchCount == cnt,
-                        onSelected: (_) => setState(() => _traceSearchCount = cnt),
-                      ),
-                    FilterChip(
-                      label: const Text('새로 추적'),
-                      selected: _traceForceRefresh,
-                      onSelected: (v) => setState(() => _traceForceRefresh = v),
-                    ),
-                    FilterChip(
-                      key: const Key('ff-trace-agent-toggle'),
-                      label: const Text('AI 에이전트 루프'),
-                      selected: _traceAgentLoop,
-                      onSelected: (v) => setState(() {
-                        _traceAgentManualOverride = true;
-                        _traceAgentLoop = v;
-                      }),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        key: const Key('ff-trace-btn'),
-                        onPressed: !widget.canWrite ? null : _enqueueTrace,
-                        icon: Icon(_queue.isBusy ? Icons.playlist_add : Icons.location_searching),
-                        label: Text(_queue.isBusy ? '2단계 대기열에 추가' : '주소·연락처 추적'),
-                      ),
-                    ),
-                    if (_queue.runningItem?.type == FarmFinderJobType.trace) ...[
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        key: const Key('ff-trace-cancel-btn'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.red.shade700,
-                          side: BorderSide(color: Colors.red.shade300),
-                        ),
-                        onPressed: _skipCurrentJob,
-                        icon: const Icon(Icons.stop_circle_outlined, size: 18),
-                        label: const Text('중단'),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
+        _buildPendingAnalysisBanner(
+          res: res,
+          item: _findQueueItemById(_selectedTraceJobId),
+          stageKey: 'trace',
         ),
-        if (res != null) ...[
-          const SizedBox(height: 8),
-          _buildTraceStepsSection(
-            res['traceSteps'] as List? ?? [],
-            totalDurationMs: (res['usageSummary'] as Map?)?['totalDurationMs'] is num
-                ? ((res['usageSummary'] as Map)['totalDurationMs'] as num).toInt()
-                : null,
-          ),
-          _buildPendingAnalysisBanner(
-            res: res,
-            item: _findQueueItemById(_selectedTraceJobId),
-            stageKey: 'trace',
-          ),
           if (previous != null && widget.canWrite)
             TextButton.icon(
               key: const Key('ff-replay'),
@@ -2700,109 +2752,249 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 ),
               );
             }),
-          const SizedBox(height: 6),
-          _buildFeedbackCard(res: res, stageLabel: '2단계'),
+        const SizedBox(height: 6),
+        _buildFeedbackCard(res: res, stageLabel: '2단계'),
+        const SizedBox(height: 8),
+        _buildTraceStepsSection(
+          res['traceSteps'] as List? ?? [],
+          totalDurationMs: (res['usageSummary'] as Map?)?['totalDurationMs'] is num
+              ? ((res['usageSummary'] as Map)['totalDurationMs'] as num).toInt()
+              : null,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHeaderSection(Map<String, dynamic> envStatus) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: const [
+            Expanded(
+              child: Text('농가 찾기', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            hangyeolChoicePill(
+              key: const Key('farmfinder-stage-map'),
+              label: '주산지 지도',
+              selected: _stage == 2,
+              onSelected: (_) => setState(() => _stage = 2),
+            ),
+            hangyeolChoicePill(
+              key: const Key('farmfinder-stage-discover'),
+              label: '주산지 발굴',
+              selected: _stage == 0,
+              onSelected: (_) => setState(() => _stage = 0),
+            ),
+            hangyeolChoicePill(
+              key: const Key('farmfinder-stage-trace'),
+              label: '주소·연락처 추적',
+              selected: _stage == 1,
+              onSelected: (_) => setState(() => _stage = 1),
+            ),
+          ],
+        ),
+        if (!widget.canWrite && _stage != 2) ...[
+          const SizedBox(height: 8),
+          Card(
+            color: kHangyeolSurface,
+            child: const Padding(
+              padding: EdgeInsets.all(10),
+              child: Text(
+                '열람 전용 계정(조회자)은 외부 API를 사용하는 농가 발굴·주소 추적·시트 저장을 실행할 수 없습니다.',
+                style: TextStyle(fontSize: 12, color: kHangyeolMuted),
+              ),
+            ),
+          ),
+        ],
+        if (_config != null && envStatus['gemini'] != true && _stage != 2) ...[
+          const SizedBox(height: 8),
+          Card(
+            color: const Color(0xfffff8e1),
+            child: const Padding(
+              padding: EdgeInsets.all(10),
+              child: Text(
+                'Gemini API 키가 아직 설정되지 않아 검색 원문/GAP 수집 정보 위주로 동작합니다. 설정 탭에서 키를 등록해 주세요.',
+                style: TextStyle(fontSize: 12, color: Color(0xff7a4f01)),
+              ),
+            ),
+          ),
+        ],
+        if (_error.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(_error, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
+        ],
+        if (_queue.isBusy) ...[
+          const SizedBox(height: 8),
+          const LinearProgressIndicator(),
         ],
       ],
+    );
+  }
+
+  Widget _buildEmptyResultPlaceholder() {
+    return Card(
+      key: const Key('ff-wide-empty-result'),
+      color: kHangyeolSurface,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.travel_explore_outlined, size: 32, color: kHangyeolMuted),
+            const SizedBox(height: 8),
+            Text(
+              _stage == 0
+                  ? '왼쪽에서 지역·품목을 입력해 주산지 발굴을 실행하거나 기록을 선택하세요.'
+                  : '왼쪽에서 농가·단체 정보를 입력해 주소 추적을 실행하거나 기록을 선택하세요.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 13, color: kHangyeolMuted),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final envStatus = Map<String, dynamic>.from(_config?['envStatus'] as Map? ?? {});
+    final hasQueueCard = _queue.items.length > 1 || (_queue.items.isNotEmpty && _queue.runningItem == null);
+    final isRunning = _queue.runningItem != null;
+    final hasActiveResult = _stage == 0 ? _discResult != null : _traceResult != null;
+
     return ColoredBox(
       color: kHangyeolCanvas,
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: _stage == 2 ? 980 : 720),
-          child: ListView(
-            controller: _scrollCtrl,
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 48),
-            children: [
-              Row(
-                children: const [
-                  Expanded(
-                    child: Text('농가 찾기', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kHangyeolInk)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  hangyeolChoicePill(
-                    key: const Key('farmfinder-stage-map'),
-                    label: '0단계 · 주산지 지도',
-                    selected: _stage == 2,
-                    onSelected: (_) => setState(() => _stage = 2),
-                  ),
-                  hangyeolChoicePill(
-                    key: const Key('farmfinder-stage-discover'),
-                    label: '1단계 · 주산지 발굴',
-                    selected: _stage == 0,
-                    onSelected: (_) => setState(() => _stage = 0),
-                  ),
-                  hangyeolChoicePill(
-                    key: const Key('farmfinder-stage-trace'),
-                    label: '2단계 · 주소·연락처 추적',
-                    selected: _stage == 1,
-                    onSelected: (_) => setState(() => _stage = 1),
-                  ),
-                ],
-              ),
-              if (!widget.canWrite && _stage != 2) ...[
-                const SizedBox(height: 8),
-                Card(
-                  color: kHangyeolSurface,
-                  child: const Padding(
-                    padding: EdgeInsets.all(10),
-                    child: Text(
-                      '열람 전용 계정(조회자)은 외부 API를 사용하는 농가 발굴·주소 추적·시트 저장을 실행할 수 없습니다.',
-                      style: TextStyle(fontSize: 12, color: kHangyeolMuted),
-                    ),
-                  ),
-                ),
-              ],
-              if (_config != null && envStatus['gemini'] != true && _stage != 2) ...[
-                const SizedBox(height: 8),
-                Card(
-                  color: const Color(0xfffff8e1),
-                  child: const Padding(
-                    padding: EdgeInsets.all(10),
-                    child: Text(
-                      'Gemini API 키가 아직 설정되지 않아 검색 원문/GAP 수집 정보 위주로 동작합니다. 설정 탭에서 키를 등록해 주세요.',
-                      style: TextStyle(fontSize: 12, color: Color(0xff7a4f01)),
-                    ),
-                  ),
-                ),
-              ],
-              if (_error.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(_error, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
-              ],
-              if (_queue.isBusy) ...[
-                const SizedBox(height: 8),
-                const LinearProgressIndicator(),
-              ],
-              if (_queue.items.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                _buildQueueSection(),
-              ],
-              const SizedBox(height: 8),
-              _stage == 2
-                  ? FarmFinderProductionMapPanel(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 960;
+
+          if (_stage == 2) {
+            return Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1120),
+                child: ListView(
+                  controller: _scrollCtrl,
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 48),
+                  children: [
+                    _buildHeaderSection(envStatus),
+                    if (isRunning) ...[
+                      const SizedBox(height: 8),
+                      _buildCompactRunningBanner(),
+                    ],
+                    const SizedBox(height: 8),
+                    FarmFinderProductionMapPanel(
                       client: widget.client,
                       kosisConfigured: envStatus['kosis'] == true,
                       canWrite: widget.canWrite,
                       onAuthError: _fail,
                       onTransferToStage1: _transferMapRegionToStage1,
-                    )
-                  : (_stage == 0 ? _buildStage1() : _buildStage2()),
-            ],
-          ),
-        ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          if (isWide) {
+            return Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1280),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildHeaderSection(envStatus),
+                      const SizedBox(height: 10),
+                      Expanded(
+                        child: Row(
+                          key: const Key('ff-wide-two-column'),
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              flex: 42,
+                              child: ListView(
+                                controller: _scrollCtrl,
+                                padding: const EdgeInsets.only(bottom: 36),
+                                children: [
+                                  _stage == 0 ? _buildStage1InputCard() : _buildStage2InputCard(),
+                                  if (hasQueueCard) ...[
+                                    const SizedBox(height: 8),
+                                    _buildQueueListCard(maxListHeight: 360),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              flex: 58,
+                              child: ListView(
+                                controller: _resultScrollCtrl,
+                                padding: const EdgeInsets.only(bottom: 36),
+                                children: [
+                                  if (isRunning) ...[
+                                    _buildLiveProgressCard(),
+                                    if (hasActiveResult) const SizedBox(height: 8),
+                                  ],
+                                  if (hasActiveResult)
+                                    (_stage == 0 ? _buildStage1ResultSection() : _buildStage2ResultSection())
+                                  else if (!isRunning)
+                                    _buildEmptyResultPlaceholder(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
+          // 모바일/좁은 화면: 검색창 → 검색목록(높이 제한) → 진행 중이면 실시간 과정 + 검색결과 → 완료된 검색과정(접힘)
+          return Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: SingleChildScrollView(
+                controller: _scrollCtrl,
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 48),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildHeaderSection(envStatus),
+                    const SizedBox(height: 8),
+                    _stage == 0 ? _buildStage1InputCard() : _buildStage2InputCard(),
+                    if (hasQueueCard) ...[
+                      const SizedBox(height: 8),
+                      _buildQueueListCard(maxListHeight: 220),
+                    ],
+                    if (isRunning) ...[
+                      const SizedBox(height: 8),
+                      _buildLiveProgressCard(),
+                    ],
+                    if (hasActiveResult) ...[
+                      const SizedBox(height: 8),
+                      _stage == 0 ? _buildStage1ResultSection() : _buildStage2ResultSection(),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

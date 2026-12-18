@@ -699,7 +699,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   hint: 'https://script.google.com/macros/s/.../exec',
                 ),
                 const Divider(height: 24),
-                const Text('2단계 추적 전략 · 엔진 우선순서', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                const Text('주소 추적 전략 · 엔진 우선순서', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -724,7 +724,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   key: const Key('ff-setting-trace-engine-order'),
                   controller: _traceEngineOrderCtrl,
                   decoration: const InputDecoration(
-                    labelText: '2단계 엔진 우선순서 (비우면 자동 기본 순서)',
+                    labelText: '주소 추적 엔진 우선순서 (비우면 자동 기본 순서)',
                     hintText: '예: naver,tavily,serper,google_rss,searxng',
                   ),
                 ),
@@ -735,7 +735,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   key: const Key('ff-setting-discover-keywords'),
                   controller: _discoverKeywordsCtrl,
                   decoration: const InputDecoration(
-                    labelText: '1단계 기본 탐색 키워드',
+                    labelText: '주산지 발굴 기본 키워드',
                     hintText: '작목반 대표 농가',
                   ),
                 ),
@@ -744,7 +744,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   key: const Key('ff-setting-discover-extra-keywords'),
                   controller: _discoverExtraKeywordsCtrl,
                   decoration: const InputDecoration(
-                    labelText: '1단계 확장 탐색 키워드 (6~8회 검색 시 추가)',
+                    labelText: '주산지 발굴 확장 키워드 (6~8회 검색 시 추가)',
                     hintText: '공선출하회 영농조합 명인',
                   ),
                 ),
@@ -753,7 +753,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   key: const Key('ff-setting-discover-naver-keywords'),
                   controller: _discoverNaverKeywordsCtrl,
                   decoration: const InputDecoration(
-                    labelText: '1단계 네이버 탐색 키워드',
+                    labelText: '주산지 발굴 네이버 키워드',
                     hintText: '작목반 농원',
                   ),
                 ),
@@ -762,7 +762,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   key: const Key('ff-setting-trace-keywords'),
                   controller: _traceKeywordsCtrl,
                   decoration: const InputDecoration(
-                    labelText: '2단계 주소·연락처 추적 키워드',
+                    labelText: '주소·연락처 추적 키워드',
                     hintText: '주소 연락처 전화',
                   ),
                 ),
@@ -850,7 +850,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
                   child: Text(
-                    '0단계 주산지 지도(통계청 재배면적·농가수) 조회에 사용',
+                    '주산지 지도(재배면적·농가수) 조회에 사용',
                     style: TextStyle(fontSize: 11.5, color: kHangyeolSubtle),
                   ),
                 ),

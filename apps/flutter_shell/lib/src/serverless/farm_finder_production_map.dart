@@ -1653,7 +1653,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                   SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '0단계 · 품목별 전국 주산지 지도 (KOSIS)',
+                      '품목별 전국 주산지 지도',
                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kHangyeolInk),
                     ),
                   ),
@@ -1661,7 +1661,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
               ),
               const SizedBox(height: 4),
               const Text(
-                '전국 시도(연간 농작물재배면적)와 시군구·읍면동(농림어업총조사) 3단계 통계로 주산지를 비교하고 바로 1단계 발굴로 넘깁니다.',
+                '전국 시도·시군구·읍면동 통계로 주산지를 비교하고 바로 주산지 발굴로 넘깁니다.',
                 style: TextStyle(fontSize: 12, color: kHangyeolMuted),
               ),
               if (!widget.kosisConfigured) ...[
@@ -2324,7 +2324,7 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 ),
-                child: const Text('1단계 발굴', style: TextStyle(fontSize: 12)),
+                child: const Text('주산지 발굴', style: TextStyle(fontSize: 12)),
               ),
             ],
           ),

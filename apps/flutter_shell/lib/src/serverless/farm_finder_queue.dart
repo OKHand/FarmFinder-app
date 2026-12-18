@@ -52,7 +52,7 @@ class FarmFinderQueueItem {
   bool get forceRefresh => params['forceRefresh'] == true;
   int get searchCount =>
       params['searchCount'] is num ? (params['searchCount'] as num).toInt() : 4;
-  String get stageLabel => type == FarmFinderJobType.discover ? '1단계' : '2단계';
+  String get stageLabel => type == FarmFinderJobType.discover ? '발굴' : '추적';
 
   bool get isPendingAnalysis =>
       status == FarmFinderJobStatus.done &&

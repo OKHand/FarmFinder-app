@@ -375,12 +375,12 @@ void main() {
     await tester.pump();
 
     expect(find.byKey(const Key('ff-live-progress')), findsOneWidget);
-    expect(find.text('1단계 대기열에 추가'), findsOneWidget);
+    expect(find.text('발굴 대기열에 추가'), findsOneWidget);
 
     // 1단계 실행 중에 2단계 탭으로 이동해 2단계 검색을 대기열에 추가
     await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
     await tester.pump();
-    expect(find.text('2단계 대기열에 추가'), findsOneWidget);
+    expect(find.text('추적 대기열에 추가'), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('ff-trace-farm')), '손동진');
     await tester.enterText(find.byKey(const Key('ff-trace-region')), '충남 천안');
@@ -1432,5 +1432,69 @@ void main() {
     chip = tester.widget<FilterChip>(find.byKey(const Key('ff-trace-agent-toggle')));
     expect(chip.selected, isFalse);
   });
+
+  testWidgets('Option 2 mobile order, wide 2-column desktop layout, map queue hiding, and no 0/1/2단계 labels', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(700, 1400);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final client = _FakeClient()..token = 'c' * 64;
+    addTearDown(client.close);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          onAuthError: (_) async {},
+          canWrite: true,
+          canManage: true,
+          queueCooldown: Duration.zero,
+          queueSkipCooldown: Duration.zero,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // No 0단계 / 1단계 / 2단계 stage prefixes in tabs
+    expect(find.text('주산지 지도'), findsOneWidget);
+    expect(find.text('주산지 발굴'), findsOneWidget);
+    expect(find.text('주소·연락처 추적'), findsOneWidget);
+    expect(find.textContaining('0단계'), findsNothing);
+    expect(find.textContaining('1단계'), findsNothing);
+    expect(find.textContaining('2단계'), findsNothing);
+
+    // Run a discovery search on mobile (<960px)
+    await tester.enterText(find.byKey(const Key('ff-region')), '경북 의성');
+    await tester.enterText(find.byKey(const Key('ff-crop')), '사과');
+    await tester.tap(find.byKey(const Key('ff-discover-btn')));
+    await tester.pumpAndSettle();
+
+    // Option 2 mobile vertical order: Input < Queue < Result < Trace Steps
+    final inputY = tester.getTopLeft(find.byKey(const Key('ff-region'))).dy;
+    final queueY = tester.getTopLeft(find.byKey(const Key('ff-queue-card'))).dy;
+    final resultY = tester.getTopLeft(find.text('의성 봉양 사과 대표 조직 1건을 찾았습니다.')).dy;
+    final stepsY = tester.getTopLeft(find.byKey(const Key('ff-trace-steps-card'))).dy;
+    expect(inputY, lessThan(queueY));
+    expect(queueY, lessThan(resultY));
+    expect(resultY, lessThan(stepsY));
+    expect(find.byKey(const Key('ff-wide-two-column')), findsNothing);
+
+    // Switch to Map tab -> queue list card is hidden
+    await tester.tap(find.byKey(const Key('farmfinder-stage-map')));
+    await tester.pump();
+    expect(find.byKey(const Key('ff-queue-card')), findsNothing);
+
+    // Switch back to Discovery and widen viewport to Desktop (>=960px) -> 2-column layout
+    await tester.tap(find.byKey(const Key('farmfinder-stage-discover')));
+    tester.view.physicalSize = const Size(1200, 900);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ff-wide-two-column')), findsOneWidget);
+    final leftX = tester.getTopLeft(find.byKey(const Key('ff-region'))).dx;
+    final rightX = tester.getTopLeft(find.text('의성 봉양 사과 대표 조직 1건을 찾았습니다.')).dx;
+    expect(leftX, lessThan(rightX));
+  });
 }
+
 
