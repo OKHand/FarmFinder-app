@@ -880,7 +880,7 @@ void main() {
         return traceGate.future;
       }
       if (action == 'farmfinder.progress') {
-        progressParams = Map<String, dynamic>.from(params ?? const {});
+        progressParams = Map<String, dynamic>.from(params);
         return {
           'status': 'running',
           'partialResult': {
