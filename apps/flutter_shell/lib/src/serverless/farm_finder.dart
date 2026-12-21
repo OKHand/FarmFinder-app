@@ -121,6 +121,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   final _hintCtrl = TextEditingController();
   final _discExcludeCtrl = TextEditingController();
   int _discSearchCount = 4;
+  String _discTarget = 'all';
   bool _discForceRefresh = false;
   Map<String, dynamic>? _discResult;
   String _leaderFilter = '전체';
@@ -335,6 +336,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       if (sc != null && const [4, 6, 8].contains(sc)) {
         _discSearchCount = sc;
       }
+      final dt = '${p['discoverTarget'] ?? ''}'.trim();
+      _discTarget = (dt == 'group' || dt == 'farm') ? dt : 'all';
       _discForceRefresh = p['forceRefresh'] == true;
     } else {
       _traceGroupCtrl.text = '${p['cropGroupName'] ?? ''}'.trim();
@@ -555,6 +558,17 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     );
   }
 
+  String _discoverTargetLabel(String target) {
+    switch (target) {
+      case 'group':
+        return '작목반·단체';
+      case 'farm':
+        return '개별 농가';
+      default:
+        return '전체';
+    }
+  }
+
   void _enqueueDiscover() {
     if (!widget.canWrite) return;
     final region = _regionCtrl.text.trim();
@@ -564,7 +578,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       return;
     }
     final wasBusy = _queue.isBusy;
-    final title = '$region · $crop';
+    final title = _discTarget == 'all'
+        ? '$region · $crop'
+        : '$region · $crop (${_discoverTargetLabel(_discTarget)})';
     setState(() => _error = '');
     _queue.enqueue(
       type: FarmFinderJobType.discover,
@@ -574,6 +590,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         'cropItem': crop,
         'focusHint': _hintCtrl.text.trim(),
         'excludeKeywords': _discExcludeCtrl.text.trim(),
+        'discoverTarget': _discTarget,
         'searchCount': _discSearchCount,
         'mode': _discSearchCount >= 6 ? 'deep' : 'eco',
         'forceRefresh': _discForceRefresh,
@@ -2069,6 +2086,33 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                const Text('탐색 대상:', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                hangyeolChoicePill(
+                  key: const Key('ff-disc-target-all'),
+                  label: '전체',
+                  selected: _discTarget == 'all',
+                  onSelected: (_) => setState(() => _discTarget = 'all'),
+                ),
+                hangyeolChoicePill(
+                  key: const Key('ff-disc-target-group'),
+                  label: '작목반·단체',
+                  selected: _discTarget == 'group',
+                  onSelected: (_) => setState(() => _discTarget = 'group'),
+                ),
+                hangyeolChoicePill(
+                  key: const Key('ff-disc-target-farm'),
+                  label: '개별 농가',
+                  selected: _discTarget == 'farm',
+                  onSelected: (_) => setState(() => _discTarget = 'farm'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 5),
+            Wrap(
+              spacing: 5,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
                 const Text('검색 횟수:', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                 for (final cnt in const [4, 6, 8])
                   hangyeolChoicePill(
@@ -2097,7 +2141,15 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     ),
                     onPressed: !widget.canWrite ? null : _enqueueDiscover,
                     icon: Icon(_queue.isBusy ? Icons.playlist_add : Icons.search, size: 18),
-                    label: Text(_queue.isBusy ? '발굴 대기열에 추가' : '대표 조직 발굴'),
+                    label: Text(
+                      _queue.isBusy
+                          ? '발굴 대기열에 추가'
+                          : _discTarget == 'farm'
+                              ? '개별 농가 발굴'
+                              : _discTarget == 'group'
+                                  ? '작목반·단체 발굴'
+                                  : '대표 조직·농가 발굴',
+                    ),
                   ),
                 ),
                 if (_queue.runningItem?.type == FarmFinderJobType.discover) ...[

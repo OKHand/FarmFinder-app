@@ -1601,6 +1601,79 @@ void main() {
     expect(feedbackParams?['candidateIndex'], 1);
     expect(feedbackParams?['score'], 5);
   });
+
+  testWidgets('Stage 1 discoverTarget chips send all/group/farm params and restore from queue selection', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1600);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final seenDiscoverParams = <Map<String, dynamic>>[];
+    final client = _FakeClient()
+      ..token = 'a' * 64
+      ..callOverride = (action, params) async {
+        if (action == 'farmfinder.config') {
+          return {'configured': true, 'geminiModel': 'gemini-2.5-flash'};
+        }
+        if (action == 'farmfinder.discover') {
+          seenDiscoverParams.add(Map<String, dynamic>.from(params ?? const {}));
+          return {
+            'traceId': 'FF1-target-${seenDiscoverParams.length}',
+            'algoVersion': 'ff-algo-2.0',
+            'discoverTarget': params?['discoverTarget'] ?? 'all',
+            'overviewSummary': '탐색 완료',
+            'leaders': [],
+            'traceSteps': [],
+          };
+        }
+        return {};
+      };
+    addTearDown(client.close);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          canWrite: true,
+          canManage: true,
+          onAuthError: (_) async {},
+          queueCooldown: Duration.zero,
+          queueSkipCooldown: Duration.zero,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ff-disc-target-all')), findsOneWidget);
+    expect(find.byKey(const Key('ff-disc-target-group')), findsOneWidget);
+    expect(find.byKey(const Key('ff-disc-target-farm')), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('ff-region')), '강원 홍천군');
+    await tester.enterText(find.byKey(const Key('ff-crop')), '가지');
+
+    await tester.tap(find.byKey(const Key('ff-disc-target-farm')));
+    await tester.pumpAndSettle();
+    expect(find.text('개별 농가 발굴'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ff-discover-btn')));
+    await tester.pumpAndSettle();
+    expect(seenDiscoverParams.last['discoverTarget'], 'farm');
+    expect(find.text('강원 홍천군 · 가지 (개별 농가)'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('ff-disc-target-group')));
+    await tester.pumpAndSettle();
+    expect(find.text('작목반·단체 발굴'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ff-discover-btn')));
+    await tester.pumpAndSettle();
+    expect(seenDiscoverParams.last['discoverTarget'], 'group');
+    expect(find.text('강원 홍천군 · 가지 (작목반·단체)'), findsOneWidget);
+
+    // Selecting the earlier 'farm' queue item restores _discTarget to 'farm'
+    await tester.ensureVisible(find.text('강원 홍천군 · 가지 (개별 농가)'));
+    await tester.tap(find.text('강원 홍천군 · 가지 (개별 농가)'));
+    await tester.pumpAndSettle();
+    expect(find.text('개별 농가 발굴'), findsOneWidget);
+  });
 }
+
 
 
