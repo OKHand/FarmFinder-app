@@ -36,11 +36,46 @@ class _FakeClient extends AppsScriptPlatformClient {
           'canWrite': true,
           'envStatus': {
             'gemini': geminiConfigured,
-            'naver': false,
-            'serper': false,
-            'gap': true,
-            'juso': true,
             'sheets': true,
+          },
+          'settingsSchema': {
+            'statusBadges': [
+              {'key': 'gemini', 'label': 'Gemini', 'ok': geminiConfigured},
+              {'key': 'groq', 'label': 'Groq 보조', 'ok': false},
+              {'key': 'openrouter', 'label': 'OpenRouter 보조', 'ok': false},
+              {'key': 'tavily', 'label': 'Tavily', 'ok': false},
+              {'key': 'duckduckgo', 'label': 'DuckDuckGo', 'ok': true},
+              {'key': 'searxng', 'label': 'SearXNG', 'ok': false},
+            ],
+            'sections': [
+              {
+                'id': 'basic',
+                'title': '기본 · 시트 설정',
+                'fields': [
+                  {'key': 'geminiModel', 'type': 'text', 'label': 'Gemini 모델', 'value': geminiModel},
+                  {'key': 'groqModel', 'widgetKey': 'ff-setting-groq-model', 'type': 'text', 'label': 'Groq 보조 모델', 'value': 'openai/gpt-oss-20b'},
+                  {'key': 'openrouterModel', 'widgetKey': 'ff-setting-openrouter-model', 'type': 'text', 'label': 'OpenRouter 보조 모델', 'value': 'openrouter/free'},
+                ],
+              },
+              {
+                'id': 'keywords',
+                'title': '검색 키워드 설정',
+                'fields': [
+                  {'key': 'discoverKeywords', 'widgetKey': 'ff-setting-discover-keywords', 'type': 'text', 'label': '주산지 발굴 기본 키워드', 'value': ''},
+                ],
+              },
+              {
+                'id': 'secrets',
+                'title': '외부 API 인증키',
+                'fields': [
+                  {'key': 'groqApiKey', 'type': 'secret', 'label': 'Groq API 키 (Gemini 한도 초과 시 보조 · 선택)', 'configured': false, 'clearKey': 'clearGroq'},
+                  {'key': 'openrouterApiKey', 'type': 'secret', 'label': 'OpenRouter API 키 (Gemini·Groq 실패 시 · 선택)', 'configured': false, 'clearKey': 'clearOpenrouter'},
+                  {'key': 'tavilyApiKey', 'type': 'secret', 'label': 'Tavily 웹 검색 API 키 (우선 사용 · 선택)', 'configured': false, 'clearKey': 'clearTavily'},
+                  {'key': 'searxngUrl', 'type': 'text', 'label': 'SearXNG 인스턴스 URL (선택 · 비워두면 공개 서버 사용)', 'value': '', 'configured': false, 'clearKey': 'clearSearxng'},
+                ],
+              },
+            ],
+            'diagnoseKeys': ['gemini', 'groq', 'openrouter', 'tavily', 'duckduckgo', 'searxng'],
           },
         };
       case 'farmfinder.discover':
@@ -821,6 +856,46 @@ void main() {
           'traceAgentMode': 'rule',
           'traceEngineOrder': '',
           'envStatus': {'gemini': true, 'atfis': true, 'sheets': true},
+          'settingsSchema': {
+            'statusBadges': [
+              {'key': 'gemini', 'label': 'Gemini', 'ok': true},
+              {'key': 'atfis', 'label': 'aT FIS', 'ok': true},
+            ],
+            'sections': [
+              {
+                'id': 'strategy',
+                'title': '주소 추적 전략 · 엔진 우선순서',
+                'fields': [
+                  {
+                    'key': 'traceAgentMode',
+                    'type': 'choice',
+                    'label': '주소 추적 전략',
+                    'value': 'rule',
+                    'options': [
+                      {'value': 'rule', 'label': '규칙 꼬리물기 (기본 · 저비용)', 'widgetKey': 'ff-setting-agent-rule'},
+                      {'value': 'agent', 'label': 'AI 주도 에이전트 루프 (최대 3턴)', 'widgetKey': 'ff-setting-agent-ai'},
+                    ],
+                  },
+                  {'key': 'discoverEngineOrder', 'widgetKey': 'ff-setting-discover-engine-order', 'type': 'text', 'label': '주산지 발굴 엔진 우선순서', 'value': ''},
+                  {'key': 'traceEngineOrder', 'widgetKey': 'ff-setting-trace-engine-order', 'type': 'text', 'label': '주소 추적 엔진 우선순서', 'value': ''},
+                ],
+              },
+              {
+                'id': 'keywords',
+                'title': '검색 키워드 설정',
+                'fields': [
+                  {'key': 'discoverKeywords', 'widgetKey': 'ff-setting-discover-keywords', 'type': 'text', 'label': '주산지 발굴 기본 키워드', 'value': ''},
+                  {'key': 'traceKeywords', 'widgetKey': 'ff-setting-trace-keywords', 'type': 'text', 'label': '주소·연락처 추적 키워드', 'value': ''},
+                ],
+              },
+              {
+                'id': 'secrets',
+                'title': '외부 API 인증키',
+                'fields': const [],
+              },
+            ],
+            'diagnoseKeys': ['gemini', 'atfis'],
+          },
         };
       }
       if (action == 'farmfinder.trace') {
@@ -1672,6 +1747,45 @@ void main() {
     await tester.tap(find.text('강원 홍천군 · 가지 (개별 농가)'));
     await tester.pumpAndSettle();
     expect(find.text('개별 농가 발굴'), findsOneWidget);
+  });
+
+  testWidgets('FarmFinderSettingsPage handles missing settingsSchema safely and calls diagnose with empty params', (tester) async {
+    final client = _FakeClient()..token = 'a' * 64;
+    addTearDown(client.close);
+    Map<String, dynamic>? capturedDiagParams;
+    client.callOverride = (action, params) async {
+      if (action == 'farmfinder.config') {
+        return {
+          'googleSheetId': 'sheet-1',
+          'googleSheetTab': '탐색결과',
+          'canWrite': false,
+          'envStatus': {'sheets': true},
+        };
+      }
+      if (action == 'farmfinder.diagnose') {
+        capturedDiagParams = Map<String, dynamic>.from(params ?? {});
+        return {
+          'items': [
+            {'key': 'sheets', 'label': '시트', 'ok': true, 'status': '정상', 'detail': '확인'},
+          ],
+        };
+      }
+      return {};
+    };
+
+    await tester.pumpWidget(MaterialApp(
+      home: FarmFinderSettingsPage(client: client, onAuthError: (_) async {}),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('관리자 설정 항목을 불러오지 못했습니다.'), findsOneWidget);
+    final saveBtn = tester.widget<FilledButton>(find.byKey(const Key('ff-settings-save')));
+    expect(saveBtn.onPressed, isNull);
+
+    await tester.tap(find.byKey(const Key('ff-settings-diagnose')));
+    await tester.pumpAndSettle();
+    expect(capturedDiagParams, isEmpty);
+    expect(find.text('시트 · 정상'), findsOneWidget);
   });
 }
 

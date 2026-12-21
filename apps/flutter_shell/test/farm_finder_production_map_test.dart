@@ -34,20 +34,32 @@ class _MapFakeClient extends AppsScriptPlatformClient {
           'canWrite': true,
           'envStatus': {
             'gemini': true,
-            'groq': false,
-            'openrouter': false,
-            'tavily': false,
-            'firecrawl': false,
-            'duckduckgo': true,
-            'searxng': false,
-            'naver': false,
-            'serper': false,
-            'gap': true,
-            'atfis': true,
             'enviagro': true,
             'kosis': kosisConfigured,
-            'juso': true,
             'sheets': true,
+          },
+          'settingsSchema': {
+            'statusBadges': [
+              {'key': 'enviagro', 'label': '친환경인증', 'ok': true},
+              {'key': 'kosis', 'label': 'KOSIS 통계', 'ok': kosisConfigured},
+            ],
+            'sections': [
+              {
+                'id': 'secrets',
+                'title': '외부 API 인증키',
+                'fields': [
+                  {
+                    'key': 'kosisApiKey',
+                    'type': 'secret',
+                    'label': 'KOSIS 국가통계포털 OpenAPI 인증키 (FF_KOSIS_API_KEY)',
+                    'helper': '주산지 지도(재배면적·농가수) 조회에 사용',
+                    'configured': kosisConfigured,
+                    'clearKey': 'clearKosis',
+                  },
+                ],
+              },
+            ],
+            'diagnoseKeys': ['enviagro', 'kosis'],
           },
         };
       case 'farmfinder.history.list':

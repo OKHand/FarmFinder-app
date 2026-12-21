@@ -21,52 +21,21 @@ class FarmFinderSettingsPage extends StatefulWidget {
 }
 
 class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
-  final _modelCtrl = TextEditingController();
-  final _groqModelCtrl = TextEditingController();
-  final _openrouterModelCtrl = TextEditingController();
-  final _sheetIdCtrl = TextEditingController();
-  final _sheetTabCtrl = TextEditingController();
-  final _discoverKeywordsCtrl = TextEditingController();
-  final _discoverExtraKeywordsCtrl = TextEditingController();
-  final _discoverNaverKeywordsCtrl = TextEditingController();
-  final _traceKeywordsCtrl = TextEditingController();
-  final _discoverEngineOrderCtrl = TextEditingController();
-  final _traceEngineOrderCtrl = TextEditingController();
-  final _webhookCtrl = TextEditingController();
-  final _searxngUrlCtrl = TextEditingController();
-  final _geminiCtrl = TextEditingController();
-  final _groqCtrl = TextEditingController();
-  final _openrouterCtrl = TextEditingController();
-  final _naverIdCtrl = TextEditingController();
-  final _naverSecretCtrl = TextEditingController();
-  final _serperCtrl = TextEditingController();
-  final _tavilyCtrl = TextEditingController();
-  final _firecrawlCtrl = TextEditingController();
-  final _gapCtrl = TextEditingController();
-  final _jusoCtrl = TextEditingController();
-  final _kosisCtrl = TextEditingController();
+  final Map<String, TextEditingController> _textCtrls = {};
+  final Map<String, String> _choiceValues = {};
+  final Map<String, bool> _clearFlags = {};
 
   Map<String, dynamic>? _config;
+  List<Map<String, dynamic>> _statusBadges = const [];
+  List<Map<String, dynamic>> _sections = const [];
+  List<String> _diagnoseKeys = const [];
   Map<String, dynamic>? _logAnalysis;
   Map<String, dynamic>? _dailyReport;
   List<Map<String, dynamic>> _diagnostics = [];
-  String _traceAgentMode = 'rule';
   bool _busy = false;
   bool _diagnosing = false;
   bool _analyzingLogs = false;
   bool _loadingDailyReport = false;
-  bool _clearGemini = false;
-  bool _clearGroq = false;
-  bool _clearOpenrouter = false;
-  bool _clearNaver = false;
-  bool _clearSerper = false;
-  bool _clearTavily = false;
-  bool _clearFirecrawl = false;
-  bool _clearGap = false;
-  bool _clearJuso = false;
-  bool _clearKosis = false;
-  bool _clearWebhook = false;
-  bool _clearSearxng = false;
   String _error = '';
 
   @override
@@ -77,31 +46,14 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
 
   @override
   void dispose() {
-    _modelCtrl.dispose();
-    _groqModelCtrl.dispose();
-    _openrouterModelCtrl.dispose();
-    _sheetIdCtrl.dispose();
-    _sheetTabCtrl.dispose();
-    _discoverKeywordsCtrl.dispose();
-    _discoverExtraKeywordsCtrl.dispose();
-    _discoverNaverKeywordsCtrl.dispose();
-    _traceKeywordsCtrl.dispose();
-    _discoverEngineOrderCtrl.dispose();
-    _traceEngineOrderCtrl.dispose();
-    _webhookCtrl.dispose();
-    _searxngUrlCtrl.dispose();
-    _geminiCtrl.dispose();
-    _groqCtrl.dispose();
-    _openrouterCtrl.dispose();
-    _naverIdCtrl.dispose();
-    _naverSecretCtrl.dispose();
-    _serperCtrl.dispose();
-    _tavilyCtrl.dispose();
-    _firecrawlCtrl.dispose();
-    _gapCtrl.dispose();
-    _jusoCtrl.dispose();
-    _kosisCtrl.dispose();
+    for (final ctrl in _textCtrls.values) {
+      ctrl.dispose();
+    }
     super.dispose();
+  }
+
+  TextEditingController _ctrlFor(String key) {
+    return _textCtrls.putIfAbsent(key, TextEditingController.new);
   }
 
   Future<void> _fail(Object error) async {
@@ -131,21 +83,52 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   }
 
   void _applyConfig(Map<String, dynamic> cfg) {
+    final schema = cfg['settingsSchema'] is Map
+        ? Map<String, dynamic>.from(cfg['settingsSchema'] as Map)
+        : null;
+    final badges = (schema?['statusBadges'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final sections = (schema?['sections'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final diagKeys = (schema?['diagnoseKeys'] as List? ?? const [])
+        .map((e) => '$e'.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    for (final section in sections) {
+      final fields = (section['fields'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e));
+      for (final field in fields) {
+        final key = '${field['key'] ?? ''}'.trim();
+        final type = '${field['type'] ?? 'text'}'.trim();
+        if (key.isEmpty) continue;
+        if (type == 'choice') {
+          _choiceValues[key] = '${field['value'] ?? cfg[key] ?? ''}';
+        } else if (type == 'secret') {
+          _ctrlFor(key);
+        } else {
+          final val = field.containsKey('value')
+              ? '${field['value'] ?? ''}'
+              : '${cfg[key] ?? ''}';
+          _ctrlFor(key).text = val;
+        }
+        final clearKey = '${field['clearKey'] ?? ''}'.trim();
+        if (clearKey.isNotEmpty) {
+          _clearFlags.putIfAbsent(clearKey, () => false);
+        }
+      }
+    }
+
     setState(() {
       _config = cfg;
-      _modelCtrl.text = (cfg['geminiModel'] as String?) ?? 'gemini-4-hydrogen';
-      _groqModelCtrl.text = (cfg['groqModel'] as String?) ?? 'openai/gpt-oss-20b';
-      _openrouterModelCtrl.text = (cfg['openrouterModel'] as String?) ?? 'openrouter/free';
-      _sheetIdCtrl.text = (cfg['googleSheetId'] as String?) ?? '';
-      _sheetTabCtrl.text = (cfg['googleSheetTab'] as String?) ?? '탐색결과';
-      _discoverKeywordsCtrl.text = (cfg['discoverKeywords'] as String?) ?? '작목반 대표 농가';
-      _discoverExtraKeywordsCtrl.text = (cfg['discoverExtraKeywords'] as String?) ?? '공선출하회 영농조합 명인';
-      _discoverNaverKeywordsCtrl.text = (cfg['discoverNaverKeywords'] as String?) ?? '작목반 농원';
-      _traceKeywordsCtrl.text = (cfg['traceKeywords'] as String?) ?? '주소 연락처 전화';
-      _discoverEngineOrderCtrl.text = (cfg['discoverEngineOrder'] as String?) ?? '';
-      _traceEngineOrderCtrl.text = (cfg['traceEngineOrder'] as String?) ?? '';
-      _traceAgentMode = (cfg['traceAgentMode'] as String?) == 'agent' ? 'agent' : 'rule';
-      _searxngUrlCtrl.text = (cfg['searxngUrl'] as String?) ?? '';
+      _statusBadges = badges;
+      _sections = sections;
+      _diagnoseKeys = diagKeys;
     });
   }
 
@@ -156,63 +139,52 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _error = '';
     });
     try {
-      final params = <String, dynamic>{
-        'geminiModel': _modelCtrl.text.trim(),
-        'groqModel': _groqModelCtrl.text.trim(),
-        'openrouterModel': _openrouterModelCtrl.text.trim(),
-        'googleSheetId': _sheetIdCtrl.text.trim(),
-        'googleSheetTab': _sheetTabCtrl.text.trim(),
-        'discoverKeywords': _discoverKeywordsCtrl.text.trim(),
-        'discoverExtraKeywords': _discoverExtraKeywordsCtrl.text.trim(),
-        'discoverNaverKeywords': _discoverNaverKeywordsCtrl.text.trim(),
-        'traceKeywords': _traceKeywordsCtrl.text.trim(),
-        'traceAgentMode': _traceAgentMode,
-        'discoverEngineOrder': _discoverEngineOrderCtrl.text.trim(),
-        'traceEngineOrder': _traceEngineOrderCtrl.text.trim(),
-        if (_clearSearxng) 'clearSearxng': true else if (_searxngUrlCtrl.text.trim().isNotEmpty) 'searxngUrl': _searxngUrlCtrl.text.trim(),
-        if (_clearWebhook) 'clearWebhook': true else if (_webhookCtrl.text.trim().isNotEmpty) 'webhookUrl': _webhookCtrl.text.trim(),
-        if (_clearGemini) 'clearGemini': true else if (_geminiCtrl.text.trim().isNotEmpty) 'geminiApiKey': _geminiCtrl.text.trim(),
-        if (_clearGroq) 'clearGroq': true else if (_groqCtrl.text.trim().isNotEmpty) 'groqApiKey': _groqCtrl.text.trim(),
-        if (_clearOpenrouter) 'clearOpenrouter': true else if (_openrouterCtrl.text.trim().isNotEmpty) 'openrouterApiKey': _openrouterCtrl.text.trim(),
-        if (_clearNaver)
-          'clearNaver': true
-        else ...{
-          if (_naverIdCtrl.text.trim().isNotEmpty) 'naverClientId': _naverIdCtrl.text.trim(),
-          if (_naverSecretCtrl.text.trim().isNotEmpty) 'naverClientSecret': _naverSecretCtrl.text.trim(),
-        },
-        if (_clearSerper) 'clearSerper': true else if (_serperCtrl.text.trim().isNotEmpty) 'serperApiKey': _serperCtrl.text.trim(),
-        if (_clearTavily) 'clearTavily': true else if (_tavilyCtrl.text.trim().isNotEmpty) 'tavilyApiKey': _tavilyCtrl.text.trim(),
-        if (_clearFirecrawl) 'clearFirecrawl': true else if (_firecrawlCtrl.text.trim().isNotEmpty) 'firecrawlApiKey': _firecrawlCtrl.text.trim(),
-        if (_clearGap) 'clearGap': true else if (_gapCtrl.text.trim().isNotEmpty) 'dataGoKrApiKey': _gapCtrl.text.trim(),
-        if (_clearJuso) 'clearJuso': true else if (_jusoCtrl.text.trim().isNotEmpty) 'jusoApiKey': _jusoCtrl.text.trim(),
-        if (_clearKosis) 'clearKosis': true else if (_kosisCtrl.text.trim().isNotEmpty) 'kosisApiKey': _kosisCtrl.text.trim(),
-      };
+      final params = <String, dynamic>{};
+      final secretKeys = <String>[];
+
+      for (final section in _sections) {
+        final fields = (section['fields'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e));
+        for (final field in fields) {
+          final key = '${field['key'] ?? ''}'.trim();
+          final type = '${field['type'] ?? 'text'}'.trim();
+          final clearKey = '${field['clearKey'] ?? ''}'.trim();
+          if (key.isEmpty) continue;
+
+          if (type == 'choice') {
+            params[key] = _choiceValues[key] ?? '${field['value'] ?? ''}';
+          } else if (type == 'secret') {
+            secretKeys.add(key);
+            final val = _textCtrls[key]?.text.trim() ?? '';
+            if (clearKey.isNotEmpty && _clearFlags[clearKey] == true) {
+              params[clearKey] = true;
+            } else if (val.isNotEmpty) {
+              params[key] = val;
+            }
+          } else {
+            final val = _textCtrls[key]?.text.trim() ?? '';
+            if (clearKey.isNotEmpty) {
+              if (_clearFlags[clearKey] == true) {
+                params[clearKey] = true;
+              } else if (val.isNotEmpty) {
+                params[key] = val;
+              }
+            } else {
+              params[key] = val;
+            }
+          }
+        }
+      }
+
       final next = await widget.client.call('farmfinder.configure', params: params);
       if (!mounted) return;
-      _webhookCtrl.clear();
-      _geminiCtrl.clear();
-      _groqCtrl.clear();
-      _openrouterCtrl.clear();
-      _naverIdCtrl.clear();
-      _naverSecretCtrl.clear();
-      _serperCtrl.clear();
-      _tavilyCtrl.clear();
-      _firecrawlCtrl.clear();
-      _gapCtrl.clear();
-      _jusoCtrl.clear();
-      _kosisCtrl.clear();
-      _clearGemini = false;
-      _clearGroq = false;
-      _clearOpenrouter = false;
-      _clearNaver = false;
-      _clearSerper = false;
-      _clearTavily = false;
-      _clearFirecrawl = false;
-      _clearGap = false;
-      _clearJuso = false;
-      _clearKosis = false;
-      _clearWebhook = false;
-      _clearSearxng = false;
+      for (final k in secretKeys) {
+        _textCtrls[k]?.clear();
+      }
+      for (final k in _clearFlags.keys.toList()) {
+        _clearFlags[k] = false;
+      }
       _applyConfig(next);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('농가 찾기 설정을 저장했습니다.')),
@@ -231,9 +203,10 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _error = '';
     });
     try {
-      final res = await widget.client.call('farmfinder.diagnose', params: {
-        'keys': ['gemini', 'groq', 'openrouter', 'tavily', 'firecrawl', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'atfis', 'enviagro', 'kosis', 'juso', 'sheets'],
-      });
+      final res = await widget.client.call(
+        'farmfinder.diagnose',
+        params: _diagnoseKeys.isNotEmpty ? {'keys': _diagnoseKeys} : const {},
+      );
       if (!mounted) return;
       setState(() {
         _diagnostics = List<Map<String, dynamic>>.from(
@@ -266,15 +239,19 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
 
   void _applyLogRecommendations() {
     final recs = Map<String, dynamic>.from(_logAnalysis?['recommendations'] as Map? ?? {});
-    final discOrderStr = '${recs['recommendedDiscoverEngineOrderString'] ?? ''}'.trim();
-    final orderStr = '${recs['recommendedEngineOrderString'] ?? ''}'.trim();
-    final discKw = '${recs['recommendedDiscoverKeywords'] ?? ''}'.trim();
-    final traceKw = '${recs['recommendedTraceKeywords'] ?? ''}'.trim();
+    final mapping = <String, String>{
+      'recommendedDiscoverEngineOrderString': 'discoverEngineOrder',
+      'recommendedEngineOrderString': 'traceEngineOrder',
+      'recommendedDiscoverKeywords': 'discoverKeywords',
+      'recommendedTraceKeywords': 'traceKeywords',
+    };
     setState(() {
-      if (discOrderStr.isNotEmpty) _discoverEngineOrderCtrl.text = discOrderStr;
-      if (orderStr.isNotEmpty) _traceEngineOrderCtrl.text = orderStr;
-      if (discKw.isNotEmpty) _discoverKeywordsCtrl.text = discKw;
-      if (traceKw.isNotEmpty) _traceKeywordsCtrl.text = traceKw;
+      mapping.forEach((recKey, fieldKey) {
+        final val = '${recs[recKey] ?? ''}'.trim();
+        if (val.isNotEmpty) {
+          _ctrlFor(fieldKey).text = val;
+        }
+      });
     });
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('추천 엔진 순서·키워드를 입력란에 반영했습니다. [설정 저장]을 눌러 적용하세요.')),
@@ -351,35 +328,117 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     );
   }
 
-  Widget _secretField({
-    required TextEditingController controller,
-    required String label,
-    required bool configured,
-    required bool clearFlag,
-    required ValueChanged<bool> onClearChanged,
-    String? hint,
-  }) {
+  Widget _buildDynamicField(Map<String, dynamic> field) {
+    final key = '${field['key'] ?? ''}'.trim();
+    final type = '${field['type'] ?? 'text'}'.trim();
+    final label = '${field['label'] ?? key}'.trim();
+    final hint = field['hint'] != null ? '${field['hint']}' : null;
+    final helper = field['helper'] != null ? '${field['helper']}' : null;
+    final widgetKeyStr = '${field['widgetKey'] ?? ''}'.trim();
+    final widgetKey = widgetKeyStr.isNotEmpty ? Key(widgetKeyStr) : null;
+    final clearKey = '${field['clearKey'] ?? ''}'.trim();
+    final clearLabel = '${field['clearLabel'] ?? '저장된 키 삭제'}'.trim();
+    final configured = field['configured'] == true;
+
+    if (type == 'choice') {
+      final options = (field['options'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      final selectedVal = _choiceValues[key] ?? '${field['value'] ?? ''}';
+      return Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          for (final opt in options)
+            ChoiceChip(
+              key: '${opt['widgetKey'] ?? ''}'.trim().isNotEmpty
+                  ? Key('${opt['widgetKey']}'.trim())
+                  : null,
+              label: Text('${opt['label'] ?? opt['value'] ?? ''}'),
+              selected: selectedVal == '${opt['value'] ?? ''}',
+              onSelected: _busy
+                  ? null
+                  : (_) => setState(() => _choiceValues[key] = '${opt['value'] ?? ''}'),
+            ),
+        ],
+      );
+    }
+
+    final isSecret = type == 'secret';
+    final ctrl = _ctrlFor(key);
+    final effectiveHint = hint ??
+        (isSecret ? (configured ? '저장됨 (비워두면 기존 키 유지)' : '새 값 입력') : null);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextField(
-          controller: controller,
-          obscureText: true,
+          key: widgetKey,
+          controller: ctrl,
+          obscureText: isSecret,
           decoration: InputDecoration(
             labelText: label,
-            hintText: hint ?? (configured ? '저장됨 (비워두면 기존 키 유지)' : '새 값 입력'),
+            hintText: effectiveHint,
           ),
         ),
-        if (configured)
+        if (clearKey.isNotEmpty && configured)
           Row(
             children: [
               Checkbox(
-                value: clearFlag,
-                onChanged: _busy ? null : (v) => setState(() => onClearChanged(v ?? false)),
+                value: _clearFlags[clearKey] == true,
+                onChanged: _busy
+                    ? null
+                    : (v) => setState(() => _clearFlags[clearKey] = v ?? false),
               ),
-              const Text('저장된 키 삭제', style: TextStyle(fontSize: 12, color: kHangyeolMuted)),
+              Text(clearLabel, style: const TextStyle(fontSize: 12, color: kHangyeolMuted)),
             ],
           ),
+        if (helper != null && helper.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              helper,
+              style: const TextStyle(fontSize: 11.5, color: kHangyeolSubtle),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildLogDiagnosticsSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(height: 24),
+        const Text('추적로그 · 채점이력 분석 및 최적화', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              key: const Key('ff-settings-daily-report'),
+              onPressed: _busy || _loadingDailyReport ? null : () => _loadDailyReport(),
+              icon: const Icon(Icons.summarize_outlined),
+              label: Text(_loadingDailyReport ? '자동진단 불러오는 중…' : '일일 자동진단 보기'),
+            ),
+            OutlinedButton.icon(
+              key: const Key('ff-settings-analyze-logs'),
+              onPressed: _busy || _analyzingLogs ? null : _analyzeLogs,
+              icon: const Icon(Icons.analytics_outlined),
+              label: Text(_analyzingLogs ? '로그 분석 중…' : '추적로그·채점이력 분석 실행'),
+            ),
+          ],
+        ),
+        if (_dailyReport != null) ...[
+          const SizedBox(height: 8),
+          _buildDailyReportCard(),
+        ],
+        if (_logAnalysis != null) ...[
+          const SizedBox(height: 8),
+          _buildLogAnalysisCard(),
+        ],
       ],
     );
   }
@@ -593,9 +652,75 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     );
   }
 
+  List<Widget> _buildSchemaSections() {
+    if (_sections.isEmpty) {
+      if (_busy || _config == null) return const [];
+      return [
+        const Divider(height: 24),
+        Card(
+          color: kHangyeolSurface,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '관리자 설정 항목을 불러오지 못했습니다.',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  '관리자 권한으로 로그인되어 있는지 또는 서버가 최신 버전인지 확인한 뒤 다시 불러와 주세요.',
+                  style: TextStyle(fontSize: 12, color: kHangyeolMuted),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _load,
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('설정 다시 불러오기'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ];
+    }
+
+    final widgets = <Widget>[];
+    var logSectionInserted = false;
+
+    for (final section in _sections) {
+      final sectionId = '${section['id'] ?? ''}'.trim();
+      final title = '${section['title'] ?? ''}'.trim();
+      final fields = (section['fields'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+
+      if (sectionId == 'secrets' && !logSectionInserted) {
+        widgets.add(_buildLogDiagnosticsSection());
+        logSectionInserted = true;
+      }
+
+      widgets.add(const Divider(height: 24));
+      if (title.isNotEmpty) {
+        widgets.add(Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)));
+        widgets.add(const SizedBox(height: 8));
+      }
+      for (var i = 0; i < fields.length; i++) {
+        if (i > 0) widgets.add(const SizedBox(height: 10));
+        widgets.add(_buildDynamicField(fields[i]));
+      }
+    }
+
+    if (!logSectionInserted) {
+      widgets.add(_buildLogDiagnosticsSection());
+    }
+    return widgets;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final envStatus = Map<String, dynamic>.from(_config?['envStatus'] as Map? ?? {});
     final sheetUrl = _config?['sheetUrl'] as String? ?? '';
     return Scaffold(
       appBar: AppBar(title: const Text('농가 찾기 API·시트 설정')),
@@ -638,31 +763,21 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                     ),
                   ),
                 ),
-                const Text(
-                  '연결 상태 (조회 시 외부 API를 자동 호출하지 않습니다)',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    _statusBadge('Gemini', envStatus['gemini'] == true),
-                    _statusBadge('Groq 보조', envStatus['groq'] == true),
-                    _statusBadge('OpenRouter 보조', envStatus['openrouter'] == true),
-                    _statusBadge('Tavily', envStatus['tavily'] == true),
-                    _statusBadge('DuckDuckGo', (envStatus['duckduckgo'] as bool?) ?? true),
-                    _statusBadge('SearXNG', envStatus['searxng'] == true),
-                    _statusBadge('네이버', envStatus['naver'] == true),
-                    _statusBadge('Serper', envStatus['serper'] == true),
-                    _statusBadge('GAP', envStatus['gap'] == true),
-                    _statusBadge('aT FIS', (envStatus['atfis'] as bool?) ?? true),
-                    _statusBadge('친환경인증', (envStatus['enviagro'] as bool?) ?? true),
-                    _statusBadge('KOSIS 통계', envStatus['kosis'] == true),
-                    _statusBadge('도로명주소', envStatus['juso'] == true),
-                    _statusBadge('시트 웹훅', envStatus['sheets'] == true),
-                  ],
-                ),
+                if (_statusBadges.isNotEmpty) ...[
+                  const Text(
+                    '연결 상태 (조회 시 외부 API를 자동 호출하지 않습니다)',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final badge in _statusBadges)
+                        _statusBadge('${badge['label'] ?? badge['key'] ?? ''}', badge['ok'] == true),
+                    ],
+                  ),
+                ],
                 if (sheetUrl.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Align(
@@ -674,274 +789,14 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                     ),
                   ),
                 ],
-                const Divider(height: 24),
-                const Text('기본 · 시트 설정', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                TextField(controller: _modelCtrl, decoration: const InputDecoration(labelText: 'Gemini 모델 (예: gemini-4-hydrogen)')),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('ff-setting-groq-model'),
-                  controller: _groqModelCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Groq 보조 모델 (예: openai/gpt-oss-20b)',
-                    hintText: 'openai/gpt-oss-20b',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('ff-setting-openrouter-model'),
-                  controller: _openrouterModelCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'OpenRouter 보조 모델 (예: openrouter/free)',
-                    hintText: 'openrouter/free',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(controller: _sheetIdCtrl, decoration: const InputDecoration(labelText: '구글 시트 ID')),
-                const SizedBox(height: 10),
-                TextField(controller: _sheetTabCtrl, decoration: const InputDecoration(labelText: '시트 탭 이름')),
-                const SizedBox(height: 10),
-                _secretField(
-                  controller: _webhookCtrl,
-                  label: '구글 시트 Apps Script 웹훅 URL',
-                  configured: envStatus['sheets'] == true,
-                  clearFlag: _clearWebhook,
-                  onClearChanged: (v) => _clearWebhook = v,
-                  hint: 'https://script.google.com/macros/s/.../exec',
-                ),
-                const Divider(height: 24),
-                const Text('주소 추적 전략 · 엔진 우선순서', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    ChoiceChip(
-                      key: const Key('ff-setting-agent-rule'),
-                      label: const Text('규칙 꼬리물기 (기본 · 저비용)'),
-                      selected: _traceAgentMode == 'rule',
-                      onSelected: _busy ? null : (_) => setState(() => _traceAgentMode = 'rule'),
-                    ),
-                    ChoiceChip(
-                      key: const Key('ff-setting-agent-ai'),
-                      label: const Text('AI 주도 에이전트 루프 (최대 3턴)'),
-                      selected: _traceAgentMode == 'agent',
-                      onSelected: _busy ? null : (_) => setState(() => _traceAgentMode = 'agent'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('ff-setting-discover-engine-order'),
-                  controller: _discoverEngineOrderCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '주산지 발굴 엔진 우선순서 (비우면 자동 기본 순서)',
-                    hintText: '예: naver,tavily,google_rss,serper,searxng',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('ff-setting-trace-engine-order'),
-                  controller: _traceEngineOrderCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '주소 추적 엔진 우선순서 (비우면 자동 기본 순서)',
-                    hintText: '예: naver,tavily,serper,google_rss,searxng',
-                  ),
-                ),
-                const Divider(height: 24),
-                const Text('검색 키워드 설정 (비우면 기본값 복원)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                TextField(
-                  key: const Key('ff-setting-discover-keywords'),
-                  controller: _discoverKeywordsCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '주산지 발굴 기본 키워드',
-                    hintText: '작목반 대표 농가',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('ff-setting-discover-extra-keywords'),
-                  controller: _discoverExtraKeywordsCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '주산지 발굴 확장 키워드 (6~8회 검색 시 추가)',
-                    hintText: '공선출하회 영농조합 명인',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('ff-setting-discover-naver-keywords'),
-                  controller: _discoverNaverKeywordsCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '주산지 발굴 네이버 키워드',
-                    hintText: '작목반 농원',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('ff-setting-trace-keywords'),
-                  controller: _traceKeywordsCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '주소·연락처 추적 키워드',
-                    hintText: '주소 연락처 전화',
-                  ),
-                ),
-                const Divider(height: 24),
-                const Text('추적로그 · 채점이력 분석 및 최적화', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      key: const Key('ff-settings-daily-report'),
-                      onPressed: _busy || _loadingDailyReport ? null : () => _loadDailyReport(),
-                      icon: const Icon(Icons.summarize_outlined),
-                      label: Text(_loadingDailyReport ? '자동진단 불러오는 중…' : '일일 자동진단 보기'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const Key('ff-settings-analyze-logs'),
-                      onPressed: _busy || _analyzingLogs ? null : _analyzeLogs,
-                      icon: const Icon(Icons.analytics_outlined),
-                      label: Text(_analyzingLogs ? '로그 분석 중…' : '추적로그·채점이력 분석 실행'),
-                    ),
-                  ],
-                ),
-                if (_dailyReport != null) ...[
-                  const SizedBox(height: 8),
-                  _buildDailyReportCard(),
-                ],
-                if (_logAnalysis != null) ...[
-                  const SizedBox(height: 8),
-                  _buildLogAnalysisCard(),
-                ],
-                const Divider(height: 24),
-                const Text('외부 API 인증키 (서버 ScriptProperties 보관)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                _secretField(
-                  controller: _geminiCtrl,
-                  label: 'Gemini API 키',
-                  configured: envStatus['gemini'] == true,
-                  clearFlag: _clearGemini,
-                  onClearChanged: (v) => _clearGemini = v,
-                ),
-                const SizedBox(height: 10),
-                _secretField(
-                  controller: _groqCtrl,
-                  label: 'Groq API 키 (Gemini 한도 초과 시 보조 · 선택)',
-                  configured: envStatus['groq'] == true,
-                  clearFlag: _clearGroq,
-                  onClearChanged: (v) => _clearGroq = v,
-                  hint: 'gsk_...',
-                ),
-                const SizedBox(height: 10),
-                _secretField(
-                  controller: _openrouterCtrl,
-                  label: 'OpenRouter API 키 (Gemini·Groq 실패 시 · 선택)',
-                  configured: envStatus['openrouter'] == true,
-                  clearFlag: _clearOpenrouter,
-                  onClearChanged: (v) => _clearOpenrouter = v,
-                  hint: 'sk-or-v1-...',
-                ),
-                const SizedBox(height: 10),
-                _secretField(
-                  controller: _jusoCtrl,
-                  label: '행안부 도로명주소 / 브이월드 API 키 (JUSO_API_KEY)',
-                  configured: envStatus['juso'] == true,
-                  clearFlag: _clearJuso,
-                  onClearChanged: (v) => _clearJuso = v,
-                ),
-                const SizedBox(height: 10),
-                _secretField(
-                  controller: _gapCtrl,
-                  label: '공공데이터포털 GAP API 키 (DATA_GO_KR_API_KEY)',
-                  configured: envStatus['gap'] == true,
-                  clearFlag: _clearGap,
-                  onClearChanged: (v) => _clearGap = v,
-                ),
-                const SizedBox(height: 10),
-                _secretField(
-                  controller: _kosisCtrl,
-                  label: 'KOSIS 국가통계포털 OpenAPI 인증키 (FF_KOSIS_API_KEY)',
-                  configured: envStatus['kosis'] == true,
-                  clearFlag: _clearKosis,
-                  onClearChanged: (v) => _clearKosis = v,
-                ),
-                const Padding(
-                  padding: EdgeInsets.only(top: 4),
-                  child: Text(
-                    '주산지 지도(재배면적·농가수) 조회에 사용',
-                    style: TextStyle(fontSize: 11.5, color: kHangyeolSubtle),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _naverIdCtrl,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: '네이버 Client ID',
-                    hintText: envStatus['naver'] == true ? '저장됨 (비워두면 유지)' : '새 값 입력',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _secretField(
-                  controller: _naverSecretCtrl,
-                  label: '네이버 Client Secret',
-                  configured: envStatus['naver'] == true,
-                  clearFlag: _clearNaver,
-                  onClearChanged: (v) => _clearNaver = v,
-                ),
-                const SizedBox(height: 10),
-                _secretField(
-                  controller: _tavilyCtrl,
-                  label: 'Tavily 웹 검색 API 키 (우선 사용 · 선택)',
-                  configured: envStatus['tavily'] == true,
-                  clearFlag: _clearTavily,
-                  onClearChanged: (v) => _clearTavily = v,
-                  hint: 'tvly-...',
-                ),
-                const SizedBox(height: 10),
-                _secretField(
-                  controller: _serperCtrl,
-                  label: 'Serper 웹 검색 API 키 (후순위 보조 · 선택)',
-                  configured: envStatus['serper'] == true,
-                  clearFlag: _clearSerper,
-                  onClearChanged: (v) => _clearSerper = v,
-                ),
-                const SizedBox(height: 10),
-                _secretField(
-                  controller: _firecrawlCtrl,
-                  label: 'Firecrawl 본문 추출 API 키 (JS·차단 페이지 보조 · 선택)',
-                  configured: envStatus['firecrawl'] == true,
-                  clearFlag: _clearFirecrawl,
-                  onClearChanged: (v) => _clearFirecrawl = v,
-                  hint: 'fc-...',
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _searxngUrlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'SearXNG 인스턴스 URL (선택 · 비워두면 공개 서버 사용)',
-                    hintText: 'https://search.lumy.live',
-                  ),
-                ),
-                if (envStatus['searxng'] == true)
-                  Row(
-                    children: [
-                      Checkbox(
-                        value: _clearSearxng,
-                        onChanged: _busy ? null : (v) => setState(() => _clearSearxng = v ?? false),
-                      ),
-                      const Text('저장된 SearXNG 주소 삭제', style: TextStyle(fontSize: 12, color: kHangyeolMuted)),
-                    ],
-                  ),
+                ..._buildSchemaSections(),
                 const SizedBox(height: 16),
                 Row(
                   children: [
                     Expanded(
                       child: FilledButton.icon(
                         key: const Key('ff-settings-save'),
-                        onPressed: _busy ? null : _save,
+                        onPressed: _busy || _sections.isEmpty ? null : _save,
                         icon: const Icon(Icons.save_outlined),
                         label: const Text('설정 저장'),
                       ),

@@ -32,6 +32,14 @@ class _FakeUpdateClient extends AppsScriptPlatformClient {
         'managedSheetConfigured': true,
         'canWrite': true,
         'envStatus': {'gemini': true, 'gap': true, 'juso': true, 'sheets': true},
+        'settingsSchema': {
+          'statusBadges': [
+            {'key': 'gemini', 'label': 'Gemini', 'ok': true},
+            {'key': 'sheets', 'label': '시트 웹훅', 'ok': true},
+          ],
+          'sections': const [],
+          'diagnoseKeys': const [],
+        },
       };
     }
     return {};
