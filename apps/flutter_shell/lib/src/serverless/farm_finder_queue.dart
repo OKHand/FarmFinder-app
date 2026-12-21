@@ -153,6 +153,7 @@ class FarmFinderQueueController extends ChangeNotifier {
     this.recoveryPollInterval = const Duration(seconds: 2),
     this.maxRecoveryPolls = 30,
     this.maxStoredItems = 25,
+    this.jobTimeout = const Duration(seconds: 180),
     this.enableRemoteSync = true,
     BackgroundSearchKeepAlive? keepAlive,
     FarmFinderHistoryStore? historyStore,
@@ -172,6 +173,7 @@ class FarmFinderQueueController extends ChangeNotifier {
   final Duration recoveryPollInterval;
   final int maxRecoveryPolls;
   final int maxStoredItems;
+  final Duration jobTimeout;
   final bool enableRemoteSync;
   final BackgroundSearchKeepAlive _keepAlive;
   final FarmFinderHistoryStore? _historyStore;
@@ -204,6 +206,7 @@ class FarmFinderQueueController extends ChangeNotifier {
 
   Timer? _tickTimer;
   Timer? _pollTimer;
+  Timer? _watchdogTimer;
   bool _polling = false;
   bool _useServerProgress = false;
   DateTime? _startedAt;
@@ -899,6 +902,8 @@ class FarmFinderQueueController extends ChangeNotifier {
     _tickTimer = null;
     _pollTimer?.cancel();
     _pollTimer = null;
+    _watchdogTimer?.cancel();
+    _watchdogTimer = null;
     _polling = false;
     _startedAt = null;
   }
@@ -1114,15 +1119,77 @@ class FarmFinderQueueController extends ChangeNotifier {
   ) {
     final completer = Completer<Map<String, dynamic>>();
     _activeDoneCompleter = completer;
+    _watchdogTimer?.cancel();
+    _watchdogTimer = null;
+    if (jobTimeout > Duration.zero) {
+      _watchdogTimer = Timer(jobTimeout, () {
+        unawaited(_handleJobTimeout(item, runToken, completer));
+      });
+    }
     _callWithResumeRetry(item, runToken).then(
       (res) {
+        _watchdogTimer?.cancel();
+        _watchdogTimer = null;
         if (!completer.isCompleted) completer.complete(res);
       },
       onError: (Object error, StackTrace st) {
+        _watchdogTimer?.cancel();
+        _watchdogTimer = null;
         if (!completer.isCompleted) completer.completeError(error, st);
       },
     );
     return completer.future;
+  }
+
+  Future<void> _handleJobTimeout(
+    FarmFinderQueueItem item,
+    int runToken,
+    Completer<Map<String, dynamic>> completer,
+  ) async {
+    _watchdogTimer = null;
+    if (_disposed || runToken != _activeRunToken || completer.isCompleted) {
+      return;
+    }
+    final jobId = '${item.params['jobId'] ?? item.id}'.trim();
+    if (jobId.isNotEmpty && client.token != null) {
+      try {
+        final call = client.call(
+          'farmfinder.progress',
+          params: {'jobId': jobId, 'includeResult': true, 'cancel': true},
+        );
+        final prog = jobTimeout >= const Duration(seconds: 10)
+            ? await call.timeout(const Duration(seconds: 6))
+            : await call;
+        if (_disposed || runToken != _activeRunToken || completer.isCompleted) {
+          return;
+        }
+        if (prog['finalResult'] is Map) {
+          completer.complete(Map<String, dynamic>.from(prog['finalResult'] as Map));
+          return;
+        }
+        if (prog['partialResult'] is Map) {
+          final recovered = Map<String, dynamic>.from(prog['partialResult'] as Map);
+          recovered['partialSearch'] = true;
+          final existingNotice = '${recovered['notice'] ?? ''}'.trim();
+          if (existingNotice.isEmpty) {
+            recovered['notice'] = '서버 응답 시간이 초과되어 지금까지 수집된 자료만 표시했습니다.';
+          }
+          completer.complete(recovered);
+          return;
+        }
+      } catch (_) {
+        // Fall through to timeout error below.
+      }
+    }
+    if (_disposed || runToken != _activeRunToken || completer.isCompleted) {
+      return;
+    }
+    completer.completeError(
+      PlatformAuthFailure(
+        'CONNECTION_FAILED',
+        '서버 응답 시간이 초과되었습니다(${jobTimeout.inSeconds}초). 잠시 후 다시 시도해 주세요.',
+      ),
+    );
   }
 
   Future<void> _drainQueue() async {

@@ -1497,6 +1497,110 @@ void main() {
     final rightX = tester.getTopLeft(find.text('의성 봉양 사과 대표 조직 1건을 찾았습니다.')).dx;
     expect(leftX, lessThan(rightX));
   });
+
+  testWidgets('per-address and overall star ratings stay visible and submittable when traceId is absent', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(700, 1600);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    Map<String, dynamic>? feedbackParams;
+    final client = _FakeClient()..token = 'd' * 64;
+    addTearDown(client.close);
+    client.callOverride = (action, params) async {
+      if (action == 'farmfinder.config') {
+        return {
+          'googleSheetId': 'sheet-1',
+          'googleSheetTab': '탐색결과',
+          'sheetUrl': 'https://docs.google.com/spreadsheets/d/sheet-1',
+          'geminiModel': 'gemini-2.5-flash',
+          'traceAgentMode': 'rule',
+          'webhookConfigured': true,
+          'canWrite': true,
+          'envStatus': {'gemini': true, 'naver': true, 'gap': true, 'juso': true, 'sheets': true},
+        };
+      }
+      if (action == 'farmfinder.trace') {
+        // Simulate legacy/partial/cancelled result missing traceId completely
+        return {
+          'modeUsed': 'eco',
+          'inputSummary': '서석농협가지작목반',
+          'summary': '중단 시점 수집 결과',
+          'partialSearch': true,
+          'stoppedByUser': true,
+          'candidates': [
+            {
+              'cropGroupName': '서석농협가지작목반',
+              'farmName': '',
+              'representative': '박정재',
+              'cropItem': '가지',
+              'roadAddress': '강원특별자치도 홍천군 서석면 구룡령로 12',
+              'jibunAddress': '',
+              'postalCode': '25134',
+              'phone': '033-433-1234',
+              'verificationStatus': '추정',
+              'confidenceScore': 72,
+              'confidenceReasons': ['주소 단서'],
+              'reasoningSummary': '중간 수집 결과',
+              'sourceUrls': ['https://example.kr/nh'],
+              'sourceLabels': ['네이버 검색'],
+            },
+          ],
+          'verifiedAddresses': [],
+          'traceSteps': [],
+          'fromCache': false,
+          'usageSummary': {'geminiCalls': 0, 'externalCalls': 3},
+        };
+      }
+      if (action == 'farmfinder.feedback') {
+        feedbackParams = Map<String, dynamic>.from(params ?? const {});
+        return {'ok': true, 'traceId': feedbackParams?['traceId']};
+      }
+      return {};
+    };
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          onAuthError: (_) async {},
+          canWrite: true,
+          canManage: true,
+          queueCooldown: Duration.zero,
+          queueSkipCooldown: Duration.zero,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('ff-trace-group')), '서석농협가지작목반');
+    await tester.enterText(find.byKey(const Key('ff-trace-region')), '강원 홍천군');
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pumpAndSettle();
+
+    // Both per-address and overall rating sections must render despite missing traceId
+    expect(find.byKey(const Key('ff-cand-fb-0')), findsOneWidget);
+    expect(find.byKey(const Key('ff-cand-fb-0-star-5')), findsOneWidget);
+    expect(find.byKey(const Key('ff-fb-t-card')), findsOneWidget);
+    expect(find.byKey(const Key('ff-fb-t-star-4')), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('ff-cand-fb-0-star-5')));
+    await tester.tap(find.byKey(const Key('ff-cand-fb-0-star-5')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('ff-cand-fb-0-save')));
+    await tester.tap(find.byKey(const Key('ff-cand-fb-0-save')));
+    await tester.pumpAndSettle();
+
+    expect(feedbackParams, isNotNull);
+    final sentTraceId = '${feedbackParams?['traceId'] ?? ''}';
+    expect(sentTraceId, isNotEmpty);
+    expect(sentTraceId.length, lessThanOrEqualTo(64));
+    expect(feedbackParams?['candidateIndex'], 1);
+    expect(feedbackParams?['score'], 5);
+  });
 }
 
 

@@ -870,6 +870,75 @@ void main() {
     expect((cands.first as Map)['phone'], '033-335-7788');
     expect((cands.first as Map)['sourceLabels'], contains('네이버 지도'));
   });
+
+  test('jobTimeout watchdog cancels hung request and recovers partialResult without pending timers', () async {
+    final traceGate = Completer<Map<String, dynamic>>();
+    Map<String, dynamic>? progressParams;
+    final client = _QueueTestClient()..token = 'e' * 64;
+    client.handler = (action, params) async {
+      if (action == 'farmfinder.trace') {
+        return traceGate.future;
+      }
+      if (action == 'farmfinder.progress') {
+        progressParams = Map<String, dynamic>.from(params ?? const {});
+        return {
+          'status': 'running',
+          'partialResult': {
+            'traceId': 'FF2-partial-wd-1',
+            'summary': '타임아웃 전 수집 결과',
+            'candidates': [
+              {
+                'cropGroupName': '서석농협가지작목반',
+                'roadAddress': '강원특별자치도 홍천군 서석면 구룡령로 12',
+                'phone': '033-433-1234',
+                'verificationStatus': '추정',
+                'confidenceScore': 70,
+              },
+            ],
+          },
+        };
+      }
+      return {};
+    };
+    addTearDown(() {
+      if (!traceGate.isCompleted) traceGate.complete({'candidates': []});
+      client.close();
+    });
+
+    final completed = Completer<FarmFinderQueueItem>();
+    final queue = FarmFinderQueueController(
+      client: client,
+      onAuthError: (_) async {},
+      onItemCompleted: (item, _) {
+        if (!completed.isCompleted) completed.complete(item);
+      },
+      cooldown: Duration.zero,
+      skipCooldown: Duration.zero,
+      pollInterval: const Duration(hours: 1),
+      tickInterval: const Duration(hours: 1),
+      jobTimeout: const Duration(milliseconds: 80),
+      enableRemoteSync: false,
+      historyStore: MemoryFarmFinderHistoryStore(),
+    );
+    addTearDown(queue.dispose);
+
+    final item = queue.enqueue(
+      type: FarmFinderJobType.trace,
+      title: '강원 홍천 · 서석농협가지작목반',
+      params: {'region': '강원 홍천군', 'cropGroupName': '서석농협가지작목반'},
+    );
+
+    final doneItem = await completed.future.timeout(const Duration(seconds: 2));
+    expect(doneItem.id, item.id);
+    expect(doneItem.status, FarmFinderJobStatus.done);
+    expect(progressParams?['cancel'], isTrue);
+    expect(progressParams?['includeResult'], isTrue);
+    expect(doneItem.result?['partialSearch'], isTrue);
+    expect(doneItem.result?['notice'], '서버 응답 시간이 초과되어 지금까지 수집된 자료만 표시했습니다.');
+    final cands = doneItem.result?['candidates'] as List? ?? [];
+    expect(cands.length, 1);
+    expect((cands.first as Map)['roadAddress'], '강원특별자치도 홍천군 서석면 구룡령로 12');
+  });
 }
 
 class _FakeKeepAlive implements BackgroundSearchKeepAlive {

@@ -848,14 +848,32 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     );
   }
 
+  String _resolveFeedbackTraceId(Map<String, dynamic> res, String stageLabel) {
+    final direct = (res['traceId'] as String?)?.trim() ?? '';
+    final retryId = (res['retryJobId'] as String?)?.trim() ?? '';
+    final selectedId = stageLabel == '1단계' ? _selectedDiscJobId : _selectedTraceJobId;
+    final String candidate;
+    if (direct.isNotEmpty) {
+      candidate = direct;
+    } else if (retryId.isNotEmpty) {
+      candidate = retryId;
+    } else if (selectedId != null && selectedId.trim().isNotEmpty) {
+      candidate = selectedId.trim();
+    } else {
+      final prefix = stageLabel == '1단계' ? 'FF1' : 'FF2';
+      final summary = '${res['inputSummary'] ?? res['region'] ?? 'partial'}'.trim();
+      candidate = '$prefix-local-${summary.hashCode.abs()}';
+    }
+    return candidate.length > 64 ? candidate.substring(0, 64) : candidate;
+  }
+
   Widget _buildCandidateFeedbackSection({
     required Map<String, dynamic> res,
     required int index,
     required _TraceCandidateDraft cand,
   }) {
     if (!widget.canWrite) return const SizedBox.shrink();
-    final traceId = (res['traceId'] as String?)?.trim() ?? '';
-    if (traceId.isEmpty) return const SizedBox.shrink();
+    final traceId = _resolveFeedbackTraceId(res, '2단계');
     final algoVersion = (res['algoVersion'] as String?)?.trim() ?? '';
     final fb = _feedbackFor('$traceId#cand-$index');
     final addr = cand.originalRoad.trim().isEmpty ? cand.originalJibun : cand.originalRoad;
@@ -868,8 +886,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
 
     return Container(
       key: Key('ff-cand-fb-$index'),
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(8),
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.all(7),
       decoration: BoxDecoration(
         color: kHangyeolSurface,
         borderRadius: BorderRadius.circular(10),
@@ -968,8 +986,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     required String stageLabel,
   }) {
     if (!widget.canWrite) return const SizedBox.shrink();
-    final traceId = (res['traceId'] as String?)?.trim() ?? '';
-    if (traceId.isEmpty) return const SizedBox.shrink();
+    final traceId = _resolveFeedbackTraceId(res, stageLabel);
     final algoVersion = (res['algoVersion'] as String?)?.trim() ?? '';
     final draft = _feedbackFor(traceId);
     final keyPrefix = stageLabel == '1단계' ? 'ff-fb-d' : 'ff-fb-t';
@@ -2565,29 +2582,30 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                       ? const Color(0xfffff3cd)
                       : kHangyeolSurface;
               return Card(
+                margin: const EdgeInsets.symmetric(vertical: 3),
                 child: Padding(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(9),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
                           _badge('${d.status} · ${d.confidenceScore}점', bg: statusBg, fg: statusColor),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           Expanded(
                             child: Text(
                               [d.cropGroupName, d.farmName, d.representative].where((v) => v.isNotEmpty).join(' · '),
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                              style: const TextStyle(fontSize: 13.5, height: 1.15, fontWeight: FontWeight.w700),
                             ),
                           ),
                           IconButton(
                             key: Key('ff-cand-dismiss-$i'),
                             visualDensity: VisualDensity.compact,
-                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                             padding: EdgeInsets.zero,
                             tooltip: '이 후보 숨기기',
-                            icon: const Icon(Icons.close, size: 16, color: kHangyeolMuted),
+                            icon: const Icon(Icons.close, size: 15.5, color: kHangyeolMuted),
                             onPressed: () {
                               setState(() {
                                 final removed = _traceDrafts.removeAt(i);
@@ -2598,11 +2616,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                         ],
                       ),
                       if (d.confidenceReasons.isNotEmpty) ...[
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 4),
                         Wrap(
                           key: Key('ff-cand-reasons-$i'),
-                          spacing: 6,
-                          runSpacing: 4,
+                          spacing: 4,
+                          runSpacing: 3,
                           children: d.confidenceReasons.map((reason) {
                             final isCaution = reason.contains('부족') ||
                                 reason.contains('생략') ||
@@ -2620,114 +2638,145 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                           }).toList(),
                         ),
                       ],
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 5),
                       Row(
                         children: [
                           Expanded(
                             child: TextField(
                               key: Key('ff-cand-road-$i'),
                               controller: d.roadCtrl,
+                              style: const TextStyle(fontSize: 13),
                               onChanged: (_) {
                                 if (d.status == '확정') setState(() => d.status = '추정');
                               },
-                              decoration: const InputDecoration(labelText: '도로명 주소 (직접 수정 시 재검증 권장)'),
+                              decoration: const InputDecoration(
+                                labelText: '도로명 주소 (직접 수정 시 재검증 권장)',
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                              ),
                             ),
                           ),
                           IconButton(
                             key: Key('ff-copy-road-$i'),
                             tooltip: '도로명 주소 복사',
-                            icon: const Icon(Icons.content_copy, size: 18),
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.content_copy, size: 17),
                             onPressed: () => _copyText(d.roadCtrl.text, '도로명 주소를'),
                           ),
                           IconButton(
                             key: Key('ff-map-road-$i'),
                             tooltip: '지도 앱으로 열기',
-                            icon: const Icon(Icons.map_outlined, size: 20),
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.map_outlined, size: 19),
                             onPressed: () => _openMap(
                               d.roadCtrl.text.trim().isNotEmpty ? d.roadCtrl.text : d.jibunCtrl.text,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       Row(
                         children: [
                           Expanded(
                             child: TextField(
                               key: Key('ff-cand-jibun-$i'),
                               controller: d.jibunCtrl,
+                              style: const TextStyle(fontSize: 13),
                               onChanged: (_) {
                                 if (d.status == '확정') setState(() => d.status = '추정');
                               },
-                              decoration: const InputDecoration(labelText: '지번 주소'),
+                              decoration: const InputDecoration(
+                                labelText: '지번 주소',
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                              ),
                             ),
                           ),
                           IconButton(
                             key: Key('ff-copy-jibun-$i'),
                             tooltip: '지번 주소 복사',
-                            icon: const Icon(Icons.content_copy, size: 18),
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.content_copy, size: 17),
                             onPressed: () => _copyText(d.jibunCtrl.text, '지번 주소를'),
                           ),
                           IconButton(
                             key: Key('ff-map-jibun-$i'),
                             tooltip: '지도 앱으로 열기',
-                            icon: const Icon(Icons.map_outlined, size: 20),
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.map_outlined, size: 19),
                             onPressed: () => _openMap(
                               d.jibunCtrl.text.trim().isNotEmpty ? d.jibunCtrl.text : d.roadCtrl.text,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       Row(
                         children: [
                           Expanded(
                             child: TextField(
                               controller: d.postalCtrl,
-                              decoration: const InputDecoration(labelText: '우편번호'),
+                              style: const TextStyle(fontSize: 13),
+                              decoration: const InputDecoration(
+                                labelText: '우편번호',
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           Expanded(
                             flex: 2,
                             child: TextField(
                               controller: d.phoneCtrl,
-                              decoration: const InputDecoration(labelText: '전화번호'),
+                              style: const TextStyle(fontSize: 13),
+                              decoration: const InputDecoration(
+                                labelText: '전화번호',
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                              ),
                             ),
                           ),
                           IconButton(
                             key: Key('ff-copy-phone-$i'),
                             tooltip: '전화번호 복사',
-                            icon: const Icon(Icons.content_copy, size: 18),
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.content_copy, size: 17),
                             onPressed: () => _copyText(d.phoneCtrl.text, '전화번호를'),
                           ),
                           IconButton(
                             key: Key('ff-call-phone-$i'),
                             tooltip: '전화 걸기',
-                            icon: const Icon(Icons.call_outlined, size: 20),
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.call_outlined, size: 19),
                             onPressed: () => _callPhone(d.phoneCtrl.text),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       TextField(
                         controller: d.memoCtrl,
-                        decoration: const InputDecoration(labelText: '메모'),
+                        style: const TextStyle(fontSize: 13),
+                        decoration: const InputDecoration(
+                          labelText: '메모',
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        ),
                       ),
                       if (d.reasoningSummary.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text('근거: ${d.reasoningSummary}', style: const TextStyle(fontSize: 12, color: kHangyeolMuted)),
+                        const SizedBox(height: 4),
+                        Text('근거: ${d.reasoningSummary}', style: const TextStyle(fontSize: 11.5, height: 1.2, color: kHangyeolMuted)),
                       ],
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       Wrap(
                         key: Key('ff-cand-sources-$i'),
-                        spacing: 6,
-                        runSpacing: 4,
+                        spacing: 5,
+                        runSpacing: 3,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           const Text(
                             '출처:',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolMuted),
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: kHangyeolMuted),
                           ),
                           for (final lbl in d.sourceLabels)
                             _badge(lbl, bg: kHangyeolSurface, fg: kHangyeolInk),
@@ -2736,17 +2785,17 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                               avatar: const Icon(Icons.open_in_new, size: 13, color: kHangyeolPrimary),
                               label: Text(
                                 _shortHostLabel(u),
-                                style: const TextStyle(fontSize: 11, color: kHangyeolPrimary),
+                                style: const TextStyle(fontSize: 10.5, color: kHangyeolPrimary),
                               ),
                               visualDensity: VisualDensity.compact,
                               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               onPressed: () => _openExternalUrl(u),
                             ),
                           if (d.sourceLabels.isEmpty && d.sourceUrls.isEmpty)
-                            const Text('출처 미확인', style: TextStyle(fontSize: 12, color: kHangyeolSubtle)),
+                            const Text('출처 미확인', style: TextStyle(fontSize: 11.5, color: kHangyeolSubtle)),
                         ],
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 5),
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
