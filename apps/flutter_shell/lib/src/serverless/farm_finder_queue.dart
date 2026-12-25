@@ -192,6 +192,7 @@ class FarmFinderQueueController extends ChangeNotifier {
   Future<void> _syncChain = Future<void>.value();
   bool _historyRestored = false;
   bool _remoteSyncing = false;
+  Future<void>? _remoteSyncFuture;
   DateTime? _lastRemoteSyncAt;
   int _seq = 0;
   int _activeRunToken = 0;
@@ -353,15 +354,25 @@ class FarmFinderQueueController extends ChangeNotifier {
     return false;
   }
 
-  Future<void> syncFromRemote({bool force = false}) async {
-    if (!enableRemoteSync || _disposed || client.token == null) return;
-    if (_remoteSyncing) return;
+  Future<void> syncFromRemote({bool force = false}) {
+    if (!enableRemoteSync || _disposed || client.token == null) {
+      return Future<void>.value();
+    }
+    if (_remoteSyncing && _remoteSyncFuture != null) {
+      return _remoteSyncFuture!;
+    }
     if (!force &&
         _lastRemoteSyncAt != null &&
         DateTime.now().difference(_lastRemoteSyncAt!) <
             const Duration(seconds: 30)) {
-      return;
+      return Future<void>.value();
     }
+    final fut = _runSyncFromRemote();
+    _remoteSyncFuture = fut;
+    return fut;
+  }
+
+  Future<void> _runSyncFromRemote() async {
     _remoteSyncing = true;
     _safeNotify();
     try {
@@ -456,6 +467,7 @@ class FarmFinderQueueController extends ChangeNotifier {
       // Offline or older server without history endpoints: fail silently.
     } finally {
       _remoteSyncing = false;
+      _remoteSyncFuture = null;
       _safeNotify();
     }
   }
