@@ -127,11 +127,24 @@ class SnapshotCropMatch {
   final String cleanName;
 }
 
+final RegExp _kSnapWhitespaceRe = RegExp(r'\s+');
+final RegExp _kSnapParenRe = RegExp(r'\([^)]*\)');
+final RegExp _kSnapAlliumRe = RegExp(r'^(대파|쪽파|실파)$');
+final RegExp _kSnapSplitRe = RegExp(r'[·,/]');
+
+Map<String, dynamic>? _inflateGzipJsonMap(Uint8List bytes) {
+  final inflated = gzip.decode(bytes);
+  final decoded = jsonDecode(utf8.decode(inflated));
+  if (decoded is Map<String, dynamic>) return decoded;
+  if (decoded is Map) return Map<String, dynamic>.from(decoded);
+  return null;
+}
+
 /// Exact Dart port of farmfinder.gs `ffKosisCropNameMatches_` for consistent crop matching.
 SnapshotCropMatch matchSnapshotCropName(String label, String query) {
   final q = query
-      .replaceAll(RegExp(r'\s+'), '')
-      .replaceAll(RegExp(r'\([^)]*\)'), '')
+      .replaceAll(_kSnapWhitespaceRe, '')
+      .replaceAll(_kSnapParenRe, '')
       .trim()
       .toLowerCase();
   if (q.isEmpty) {
@@ -139,8 +152,8 @@ SnapshotCropMatch matchSnapshotCropName(String label, String query) {
   }
   final rawLabel = label.trim();
   final base = rawLabel
-      .replaceAll(RegExp(r'\([^)]*\)'), '')
-      .replaceAll(RegExp(r'\s+'), '')
+      .replaceAll(_kSnapParenRe, '')
+      .replaceAll(_kSnapWhitespaceRe, '')
       .trim();
   final low = base.toLowerCase();
   if (low.isEmpty) {
@@ -169,10 +182,10 @@ SnapshotCropMatch matchSnapshotCropName(String label, String query) {
   if (stripped == q) {
     return SnapshotCropMatch(matched: true, score: 90, cleanName: base);
   }
-  if (q == '파' && RegExp(r'^(대파|쪽파|실파)$').hasMatch(stripped)) {
+  if (q == '파' && _kSnapAlliumRe.hasMatch(stripped)) {
     return SnapshotCropMatch(matched: true, score: 85, cleanName: base);
   }
-  for (final part in low.split(RegExp(r'[·,/]'))) {
+  for (final part in low.split(_kSnapSplitRe)) {
     if (part.trim() == q) {
       return SnapshotCropMatch(matched: true, score: 82, cleanName: base);
     }
@@ -191,6 +204,16 @@ class ProductionStatsSnapshotRepository {
         enabled = enabled ?? defaultEnabled;
 
   static bool defaultEnabled = true;
+  static ProductionStatsSnapshotRepository? _sharedInstance;
+
+  /// Shared singleton preserving decompressed snapshot maps across tab switches.
+  static ProductionStatsSnapshotRepository get shared {
+    final cur = _sharedInstance;
+    if (cur != null && cur.enabled == defaultEnabled) return cur;
+    final next = ProductionStatsSnapshotRepository();
+    _sharedInstance = next;
+    return next;
+  }
 
   final AssetBundle _bundle;
   final String assetDir;
@@ -245,11 +268,10 @@ class ProductionStatsSnapshotRepository {
     try {
       final bd = await _bundle.load(path);
       final bytes = bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
-      final inflated = gzip.decode(bytes);
-      final decoded = jsonDecode(utf8.decode(inflated));
-      if (decoded is Map<String, dynamic>) return decoded;
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
-      return null;
+      if (bytes.length >= 16 * 1024) {
+        return await compute(_inflateGzipJsonMap, bytes);
+      }
+      return _inflateGzipJsonMap(bytes);
     } catch (_) {
       return null;
     }
@@ -491,6 +513,8 @@ class ProductionMapDiskCache {
     this.ttl = const Duration(days: 14),
     this.maxEntries = 80,
   }) : _directoryResolver = directoryResolver;
+
+  static final ProductionMapDiskCache shared = ProductionMapDiskCache();
 
   static const _channel = MethodChannel('hangyeol/background_search');
   static const _fileName = 'farmfinder_prodmap_cache_v1.json';

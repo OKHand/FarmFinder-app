@@ -10,11 +10,13 @@ class FarmFinderSettingsPage extends StatefulWidget {
     required this.client,
     required this.onAuthError,
     this.googleEmail,
+    this.onSaved,
   });
 
   final AppsScriptPlatformClient client;
   final Future<void> Function(Object) onAuthError;
   final String? googleEmail;
+  final VoidCallback? onSaved;
 
   @override
   State<FarmFinderSettingsPage> createState() => _FarmFinderSettingsPageState();
@@ -186,6 +188,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
         _clearFlags[k] = false;
       }
       _applyConfig(next);
+      widget.onSaved?.call();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('농가 찾기 설정을 저장했습니다.')),
       );

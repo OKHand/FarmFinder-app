@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -88,7 +89,29 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
   bool _polling = false;
   bool _openingSheet = false;
   int _configRefreshToken = 0;
+  String? _cachedSheetUrl;
+  DateTime? _lastAuthRefreshAt;
   String _error = '';
+
+  String _userCacheKey(AppsScriptPlatformClient client) => '${client.storageKey}.user';
+
+  Future<void> _saveCachedUser(AppsScriptPlatformClient client, Map<String, dynamic> user) async {
+    try {
+      await _vault.write(_userCacheKey(client), jsonEncode(user));
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>?> _readCachedUser(AppsScriptPlatformClient client) async {
+    try {
+      final raw = await _vault.read(_userCacheKey(client));
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map && (decoded['email'] as String?)?.isNotEmpty == true) {
+        return Map<String, dynamic>.from(decoded);
+      }
+    } catch (_) {}
+    return null;
+  }
 
   @override
   void initState() {
@@ -107,9 +130,26 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
     final client = _client!;
     setState(() => _busy = true);
     try {
-      client.token = await _vault.read(client.storageKey);
+      final results = await Future.wait<dynamic>([
+        _vault.read(client.storageKey),
+        _readCachedUser(client),
+      ]);
+      client.token = results[0] as String?;
+      final cachedUser = results[1] as Map<String, dynamic>?;
       if (client.token != null) {
+        if (cachedUser != null) {
+          if (mounted) {
+            setState(() {
+              _user = cachedUser;
+              _busy = false;
+            });
+          }
+          unawaited(_refreshUser(force: true));
+          return;
+        }
         final user = await client.me();
+        _lastAuthRefreshAt = DateTime.now();
+        unawaited(_saveCachedUser(client, user));
         if (mounted) {
           setState(() => _user = user);
         }
@@ -117,7 +157,7 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
     } catch (error) {
       await _handle(error);
     } finally {
-      if (mounted) {
+      if (mounted && _busy) {
         setState(() => _busy = false);
       }
     }
@@ -128,9 +168,11 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
         const {'AUTH_REQUIRED', 'SESSION_EXPIRED', 'ACCESS_DENIED', 'IDENTITY_CHANGED'}
             .contains(error.code)) {
       _client?.token = null;
+      _cachedSheetUrl = null;
       try {
         if (_client != null) {
           await _vault.delete(_client!.storageKey);
+          await _vault.delete(_userCacheKey(_client!));
         }
       } catch (_) {}
       if (mounted) {
@@ -215,6 +257,8 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
       }
       if (user != null) {
         await _vault.write(_client!.storageKey, _client!.token!);
+        unawaited(_saveCachedUser(_client!, user));
+        _lastAuthRefreshAt = DateTime.now();
         _timer?.cancel();
         setState(() {
           _user = user;
@@ -251,15 +295,27 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
     }
   }
 
-  Future<void> _refreshUser() async {
-    final token = _client!.token;
+  Future<void> _refreshUser({bool force = false}) async {
+    final client = _client;
+    if (client == null) return;
+    final token = client.token;
+    if (token == null) return;
+    if (!force &&
+        _lastAuthRefreshAt != null &&
+        DateTime.now().difference(_lastAuthRefreshAt!) < const Duration(seconds: 60)) {
+      return;
+    }
     try {
-      final user = await _client!.me();
-      if (mounted && token == _client!.token) {
-        setState(() => _user = user);
+      final user = await client.me();
+      _lastAuthRefreshAt = DateTime.now();
+      unawaited(_saveCachedUser(client, user));
+      if (mounted && token == client.token) {
+        if (jsonEncode(_user) != jsonEncode(user)) {
+          setState(() => _user = user);
+        }
       }
     } catch (error) {
-      if (token == _client!.token) {
+      if (token == client.token) {
         await _handle(error);
       }
     }
@@ -270,6 +326,7 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
     setState(() => _busy = true);
     try {
       await _client!.logout();
+      _cachedSheetUrl = null;
       if (mounted) {
         setState(() {
           _user = null;
@@ -277,6 +334,7 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
         });
       }
       await _vault.delete(_client!.storageKey);
+      await _vault.delete(_userCacheKey(_client!));
     } catch (error) {
       await _handle(error);
     } finally {
@@ -289,16 +347,21 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
   Future<void> _openSettings() async {
     final client = _client;
     if (client == null) return;
+    var savedAny = false;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => FarmFinderSettingsPage(
           client: client,
           onAuthError: _handle,
           googleEmail: _user?['email'] as String?,
+          onSaved: () {
+            savedAny = true;
+            _cachedSheetUrl = null;
+          },
         ),
       ),
     );
-    if (mounted) {
+    if (mounted && savedAny) {
       setState(() => _configRefreshToken++);
     }
   }
@@ -308,9 +371,13 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
     if (client == null || _openingSheet) return;
     setState(() => _openingSheet = true);
     try {
-      final cfg = await client.call('farmfinder.config');
-      if (!mounted) return;
-      final rawUrl = (cfg['sheetUrl'] as String?)?.trim() ?? '';
+      var rawUrl = (_cachedSheetUrl ?? '').trim();
+      if (rawUrl.isEmpty) {
+        final cfg = await client.call('farmfinder.config');
+        if (!mounted) return;
+        rawUrl = (cfg['sheetUrl'] as String?)?.trim() ?? '';
+        if (rawUrl.isNotEmpty) _cachedSheetUrl = rawUrl;
+      }
       final uri = Uri.tryParse(rawUrl);
       if (uri == null || uri.scheme != 'https' || uri.host != 'docs.google.com') {
         ScaffoldMessenger.of(context).showSnackBar(

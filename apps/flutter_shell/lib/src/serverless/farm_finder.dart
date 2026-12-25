@@ -464,8 +464,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     }
   }
 
-  Future<void> _restoreSavedHistory() async {
-    await _queue.restoreHistory();
+  void _applyLatestRestoredResults() {
     if (!mounted) return;
     FarmFinderQueueItem? latestDisc;
     FarmFinderQueueItem? latestTrace;
@@ -484,6 +483,19 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     if (_traceResult == null && latestTrace != null) {
       _applyTraceResult(latestTrace);
     }
+  }
+
+  Future<void> _restoreSavedHistory() async {
+    await _queue.restoreHistory(awaitRemoteSync: false);
+    _applyLatestRestoredResults();
+    if (!mounted || !_queue.enableRemoteSync || widget.client.token == null) return;
+    unawaited(
+      _queue.syncFromRemote(force: true).then((_) {
+        if (mounted && (_discResult == null || _traceResult == null)) {
+          _applyLatestRestoredResults();
+        }
+      }),
+    );
   }
 
   FarmFinderQueueItem? _findQueueItemById(String? id) {
@@ -1495,19 +1507,33 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                           ],
                         ],
                       ),
-                      Text(
-                        subtitle,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          height: 1.15,
-                          color: item.status == FarmFinderJobStatus.error
-                              ? Colors.red.shade700
-                              : (isPendingAnalysis
-                                  ? const Color(0xff8a5a00)
-                                  : kHangyeolMuted),
+                      if (!isPendingAnalysis && item.status == FarmFinderJobStatus.running)
+                        ValueListenableBuilder<int>(
+                          valueListenable: _queue.elapsedTick,
+                          builder: (_, __, ___) => Text(
+                            '진행 중 · ${_formatDuration(_queue.elapsedMs)}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              height: 1.15,
+                              color: kHangyeolMuted,
+                            ),
+                          ),
+                        )
+                      else
+                        Text(
+                          subtitle,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            height: 1.15,
+                            color: item.status == FarmFinderJobStatus.error
+                                ? Colors.red.shade700
+                                : (isPendingAnalysis
+                                    ? const Color(0xff8a5a00)
+                                    : kHangyeolMuted),
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -1748,13 +1774,20 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   Widget _buildLiveProgressCard() {
     final running = _queue.runningItem;
     if (running == null) return const SizedBox.shrink();
-    return _buildLiveProgressSection(
-      _queue.liveSteps,
-      _queue.activeStep,
-      _queue.elapsedMs,
-      headerTitle: '${running.stageLabel} · ${running.title}',
-      onCancel: _skipCurrentJob,
-      onToggleStep: _queue.toggleStepExpanded,
+    return ValueListenableBuilder<int>(
+      valueListenable: _queue.elapsedTick,
+      builder: (_, __, ___) {
+        final cur = _queue.runningItem;
+        if (cur == null) return const SizedBox.shrink();
+        return _buildLiveProgressSection(
+          _queue.liveSteps,
+          _queue.activeStep,
+          _queue.elapsedMs,
+          headerTitle: '${cur.stageLabel} · ${cur.title}',
+          onCancel: _skipCurrentJob,
+          onToggleStep: _queue.toggleStepExpanded,
+        );
+      },
     );
   }
 

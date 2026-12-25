@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:farmfinder_app/src/app.dart';
@@ -184,4 +186,59 @@ void main() {
     final discoverBtn = tester.widget<FilledButton>(find.byKey(const Key('ff-discover-btn')));
     expect(discoverBtn.onPressed, isNull);
   });
+
+  testWidgets('cached user profile mounts workspace immediately while auth.me revalidates in background',
+      (tester) async {
+    final meGate = Completer<Map<String, dynamic>>();
+    final baseClient = _StubClient(role: 'admin');
+    final client = _DelayedMeClient(baseClient, meGate);
+    final vault = _MemoryVault()
+      ..store[client.storageKey] = 'd' * 64
+      ..store['${client.storageKey}.user'] = jsonEncode({
+        'email': 'admin@hangyeolseed.com',
+        'name': '테스트 admin',
+        'role': 'admin',
+        'active': true,
+        'permissions': ['erp.read', 'records.writeOwn', 'staff.manage'],
+      });
+
+    await tester.pumpWidget(
+      FarmFinderApp(
+        apiUrl: client.url.toString(),
+        client: client,
+        vault: vault,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Workspace is already visible before auth.me resolves
+    expect(find.text('admin@hangyeolseed.com · 관리자'), findsOneWidget);
+    expect(find.byKey(const Key('ff-region')), findsOneWidget);
+
+    // If background revalidation fails with SESSION_EXPIRED, user is returned to login
+    meGate.completeError(PlatformAuthFailure('SESSION_EXPIRED', '로그인이 만료되었습니다.'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('FarmFinder 로그인'), findsOneWidget);
+    expect(vault.store.containsKey(client.storageKey), isFalse);
+    expect(vault.store.containsKey('${client.storageKey}.user'), isFalse);
+  });
 }
+
+class _DelayedMeClient extends AppsScriptPlatformClient {
+  _DelayedMeClient(this._delegate, this._meGate) : super(_delegate.url);
+  final _StubClient _delegate;
+  final Completer<Map<String, dynamic>> _meGate;
+
+  @override
+  Future<Map<String, dynamic>> call(
+    String action, {
+    Map<String, dynamic>? params,
+    bool authenticated = true,
+  }) {
+    if (action == 'auth.me') return _meGate.future;
+    return _delegate.call(action, params: params, authenticated: authenticated);
+  }
+}
+

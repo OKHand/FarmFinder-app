@@ -2,7 +2,32 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+
+Map<String, dynamic> _decodeUtf8JsonMap(Uint8List bytes) {
+  return jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+}
+
+const Set<String> _kLongFarmFinderActions = <String>{
+  'farmfinder.discover',
+  'farmfinder.trace',
+  'farmfinder.retryAnalyze',
+  'farmfinder.productionMap',
+  'farmfinder.analyzeLogs',
+  'farmfinder.diagnose',
+  'farmfinder.dailyReport',
+};
+
+Duration _timeoutForAction(String action) {
+  if (_kLongFarmFinderActions.contains(action)) {
+    return const Duration(seconds: 180);
+  }
+  if (action.startsWith('farmfinder.')) {
+    return const Duration(seconds: 25);
+  }
+  return const Duration(seconds: 45);
+}
 
 class PlatformAuthFailure implements Exception {
   PlatformAuthFailure(this.code, this.message);
@@ -92,7 +117,7 @@ class AppsScriptPlatformClient {
         'params': params ?? {},
         if (authenticated) 'token': token,
       });
-    final timeout = Duration(seconds: action.startsWith('farmfinder.') ? 180 : 45);
+    final timeout = _timeoutForAction(action);
     try {
       var response = await _http.send(original).timeout(timeout);
       for (var hop = 0; response.statusCode >= 300 && response.statusCode < 400; hop++) {
@@ -126,9 +151,12 @@ class AppsScriptPlatformClient {
           'Apps Script 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.',
         );
       }
+      final rawBytes = chunks.takeBytes();
       Map<String, dynamic> value;
       try {
-        value = jsonDecode(utf8.decode(chunks.takeBytes())) as Map<String, dynamic>;
+        value = rawBytes.length >= 64 * 1024
+            ? await compute(_decodeUtf8JsonMap, rawBytes)
+            : _decodeUtf8JsonMap(rawBytes);
       } catch (_) {
         throw PlatformAuthFailure(
           'OWNER_ACTIVATION_REQUIRED',

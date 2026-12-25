@@ -215,7 +215,16 @@ class FarmFinderQueueController extends ChangeNotifier {
   int _activeStep = 0;
   int _elapsedMs = 0;
   int _stepStartMs = 0;
+  final ValueNotifier<int> elapsedTick = ValueNotifier<int>(0);
+  String _lastKeepAliveKey = '';
+  String _lastServerProgressSig = '';
   Completer<Map<String, dynamic>>? _activeDoneCompleter;
+
+  void _bumpElapsedTick() {
+    if (!_disposed) {
+      elapsedTick.value++;
+    }
+  }
 
   List<FarmFinderQueueItem> get items =>
       List<FarmFinderQueueItem>.unmodifiable(_items);
@@ -451,7 +460,7 @@ class FarmFinderQueueController extends ChangeNotifier {
     }
   }
 
-  Future<void> restoreHistory() async {
+  Future<void> restoreHistory({bool awaitRemoteSync = true}) async {
     if (_historyRestored || _disposed) {
       _historyRestored = true;
       return;
@@ -532,7 +541,11 @@ class FarmFinderQueueController extends ChangeNotifier {
     }
 
     if (enableRemoteSync && client.token != null && !_disposed) {
-      await syncFromRemote(force: true);
+      if (awaitRemoteSync) {
+        await syncFromRemote(force: true);
+      } else {
+        unawaited(syncFromRemote(force: true));
+      }
     }
   }
 
@@ -906,6 +919,8 @@ class FarmFinderQueueController extends ChangeNotifier {
     _watchdogTimer = null;
     _polling = false;
     _startedAt = null;
+    _lastKeepAliveKey = '';
+    _lastServerProgressSig = '';
   }
 
   void _syncElapsed() {
@@ -927,7 +942,7 @@ class FarmFinderQueueController extends ChangeNotifier {
       if (formatFarmFinderDuration(_elapsedMs) != prevTotal ||
           formatFarmFinderDuration(_liveSteps[_activeStep].durationMs) !=
               prevStep) {
-        _safeNotify();
+        _bumpElapsedTick();
       }
       return;
     }
@@ -944,30 +959,40 @@ class FarmFinderQueueController extends ChangeNotifier {
     _activeStep = nextActive;
     _liveSteps[_activeStep].durationMs =
         (_elapsedMs - _stepStartMs).clamp(0, 600000);
-    if (nextActive != prevActive ||
-        formatFarmFinderDuration(_elapsedMs) != prevTotal ||
+    if (nextActive != prevActive) {
+      _bumpElapsedTick();
+      _safeNotify();
+    } else if (formatFarmFinderDuration(_elapsedMs) != prevTotal ||
         formatFarmFinderDuration(_liveSteps[_activeStep].durationMs) !=
             prevStep) {
-      _safeNotify();
+      _bumpElapsedTick();
     }
   }
 
   void _applyServerProgress(FarmFinderQueueItem item, Map<String, dynamic> prog) {
     final steps = _buildServerSteps(prog, _elapsedMs, previous: _liveSteps);
     if (steps.isEmpty) return;
+    final activeLabel = '${prog['activeLabel'] ?? ''}'.trim();
+    final sig =
+        '${steps.length}|${steps.last.title}|${steps.last.detail}|$activeLabel';
+    final wasServer = _useServerProgress;
     _useServerProgress = true;
     _liveSteps = steps;
     _activeStep = steps.length - 1;
-    final activeLabel = '${prog['activeLabel'] ?? ''}'.trim();
     if (activeLabel.isNotEmpty) {
-      unawaited(
-        _keepAlive.update(
-          title: _keepAliveTitle(item),
-          body: _keepAliveBody(item, stepLabel: activeLabel),
-        ),
-      );
+      final kaTitle = _keepAliveTitle(item);
+      final kaBody = _keepAliveBody(item, stepLabel: activeLabel);
+      final kaKey = '$kaTitle|$kaBody';
+      if (kaKey != _lastKeepAliveKey) {
+        _lastKeepAliveKey = kaKey;
+        unawaited(_keepAlive.update(title: kaTitle, body: kaBody));
+      }
     }
-    _safeNotify();
+    if (!wasServer || sig != _lastServerProgressSig) {
+      _lastServerProgressSig = sig;
+      _bumpElapsedTick();
+      _safeNotify();
+    }
   }
 
   Future<void> _pollServerProgress(
@@ -1239,6 +1264,7 @@ class FarmFinderQueueController extends ChangeNotifier {
         _safeNotify();
         _schedulePersist();
 
+        var skipNextCooldown = false;
         try {
           final res = await _runItemCancellable(next, runToken);
           if (_disposed) break;
@@ -1249,6 +1275,7 @@ class FarmFinderQueueController extends ChangeNotifier {
           next.elapsedMs = _elapsedMs;
           next.result = res;
           next.errorMessage = '';
+          skipNextCooldown = res['fromCache'] == true;
           final wasFollowed = _followJobId == next.id;
           _safeNotify();
           _schedulePersist();
@@ -1279,7 +1306,7 @@ class FarmFinderQueueController extends ChangeNotifier {
           _activeDoneCompleter = null;
         }
 
-        if (_hasQueuedItems()) {
+        if (_hasQueuedItems() && !skipNextCooldown) {
           _cooldownPending = true;
         }
       }
@@ -1307,6 +1334,7 @@ class FarmFinderQueueController extends ChangeNotifier {
       completer.completeError(const _JobDisposedSignal());
     }
     _activeDoneCompleter = null;
+    elapsedTick.dispose();
     super.dispose();
   }
 }

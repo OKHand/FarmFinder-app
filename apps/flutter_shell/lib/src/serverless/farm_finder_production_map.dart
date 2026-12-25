@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../ui/hangyeol_theme.dart';
@@ -282,8 +283,9 @@ class KoreaMapDataset {
       if (cached != null) return cached;
     }
     final text = await (bundle ?? rootBundle).loadString(assetPath);
-    final decoded = jsonDecode(text) as Map<String, dynamic>;
-    final dataset = KoreaMapDataset.fromJson(decoded);
+    final dataset = text.length >= 64 * 1024
+        ? await compute(_parseKoreaMapDatasetText, text)
+        : _parseKoreaMapDatasetText(text);
     if (bundle == null) {
       _assetCache[assetPath] = dataset;
     }
@@ -293,6 +295,11 @@ class KoreaMapDataset {
   final String level;
   final List<double> bbox; // [minLon, minLat, maxLon, maxLat]
   final List<KoreaMapFeature> features;
+}
+
+KoreaMapDataset _parseKoreaMapDatasetText(String text) {
+  final decoded = jsonDecode(text) as Map<String, dynamic>;
+  return KoreaMapDataset.fromJson(decoded);
 }
 
 class _GeoProjection {
@@ -633,16 +640,18 @@ class _KoreaChoroplethMapState extends State<KoreaChoroplethMap> {
                                   final hit = _hitTest(details.localPosition, size);
                                   widget.onSelectRegion?.call(hit);
                                 },
-                                child: CustomPaint(
-                                  size: size,
-                                  painter: _KoreaMapPainter(
-                                    dataset: ds,
-                                    valuesByRegion: widget.valuesByRegion,
-                                    maxValue: maxVal,
-                                    selectedRegion: widget.selectedRegion,
-                                    hoveredRegion: _hoveredRegion,
-                                    focusSido: widget.focusSido,
-                                    focusSigungu: widget.focusSigungu,
+                                child: RepaintBoundary(
+                                  child: CustomPaint(
+                                    size: size,
+                                    painter: _KoreaMapPainter(
+                                      dataset: ds,
+                                      valuesByRegion: widget.valuesByRegion,
+                                      maxValue: maxVal,
+                                      selectedRegion: widget.selectedRegion,
+                                      hoveredRegion: _hoveredRegion,
+                                      focusSido: widget.focusSido,
+                                      focusSigungu: widget.focusSigungu,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -845,8 +854,55 @@ bool _matchesFocusSigungu(KoreaMapFeature feat, String? focusSigungu) {
   return _normalizeRegionMatchKey(feat.sigungu) == _normalizeRegionMatchKey(focusSigungu);
 }
 
+final RegExp _kRegionMatchStripRe = RegExp(r'[\s·・.]');
+
 String _normalizeRegionMatchKey(String raw) {
-  return raw.replaceAll(RegExp(r'[\s·・.]'), '').trim();
+  return raw.replaceAll(_kRegionMatchStripRe, '').trim();
+}
+
+Map<String, double> _buildNormalizedValueIndex(Map<String, double> valuesByRegion) {
+  if (valuesByRegion.isEmpty) return const <String, double>{};
+  final idx = <String, double>{};
+  valuesByRegion.forEach((k, v) {
+    idx[_normalizeRegionMatchKey(k)] = v;
+  });
+  return idx;
+}
+
+double _lookupFeatureValueFast(
+  KoreaMapFeature feat,
+  Map<String, double> valuesByRegion,
+  Map<String, double> normIndex,
+) {
+  final direct = valuesByRegion[feat.fullName];
+  if (direct != null) return direct;
+  if (feat.parentCity.isNotEmpty) {
+    final parentKey = feat.sigungu.isNotEmpty
+        ? '${feat.sido} ${feat.parentCity} ${feat.name}'
+        : '${feat.sido} ${feat.parentCity}';
+    final pv = valuesByRegion[parentKey];
+    if (pv != null) return pv;
+  }
+  if (feat.fullName.contains('삼국유사면')) {
+    final alt = valuesByRegion[feat.fullName.replaceAll('삼국유사면', '고로면')];
+    if (alt != null) return alt;
+  } else if (feat.fullName.contains('고로면')) {
+    final alt = valuesByRegion[feat.fullName.replaceAll('고로면', '삼국유사면')];
+    if (alt != null) return alt;
+  }
+  if (feat.sigungu.isNotEmpty && normIndex.isNotEmpty) {
+    final nv = normIndex[_normalizeRegionMatchKey(feat.fullName)];
+    if (nv != null) return nv;
+    if (feat.sido == '세종특별자치시') {
+      final sv = normIndex[_normalizeRegionMatchKey('${feat.sido} ${feat.name}')];
+      if (sv != null) return sv;
+    }
+    if (feat.parentCity.isNotEmpty) {
+      final pnv = normIndex[_normalizeRegionMatchKey('${feat.sido} ${feat.parentCity} ${feat.name}')];
+      if (pnv != null) return pnv;
+    }
+  }
+  return 0.0;
 }
 
 String _resolveFeatureRegionKey(KoreaMapFeature feat, Map<String, double> valuesByRegion) {
@@ -918,6 +974,77 @@ bool _matchesSelectedRegion(KoreaMapFeature feat, String? selectedRegion) {
   return false;
 }
 
+class _CachedMapGeometry {
+  _CachedMapGeometry({
+    required this.proj,
+    required this.visibleFeatures,
+    required this.pathsByFeature,
+  });
+
+  final _GeoProjection proj;
+  final List<KoreaMapFeature> visibleFeatures;
+  final Map<KoreaMapFeature, List<Path>> pathsByFeature;
+}
+
+class _MapGeometryCache {
+  static final Map<String, _CachedMapGeometry> _cache = <String, _CachedMapGeometry>{};
+
+  static _CachedMapGeometry getOrBuild({
+    required KoreaMapDataset dataset,
+    required Size size,
+    required String? focusSido,
+    required String? focusSigungu,
+  }) {
+    final key =
+        '${identityHashCode(dataset)}|${size.width.toStringAsFixed(1)}x${size.height.toStringAsFixed(1)}|${focusSido ?? ''}|${focusSigungu ?? ''}';
+    final hit = _cache[key];
+    if (hit != null) return hit;
+
+    final proj = _GeoProjection.fit(
+      dataset: dataset,
+      size: size,
+      focusSido: focusSido,
+      focusSigungu: focusSigungu,
+    );
+    final hasFocus = focusSido != null && focusSido.isNotEmpty && focusSido != '전체';
+    final isEmdFocused = dataset.level == 'emd' && focusSigungu != null && focusSigungu.isNotEmpty;
+    final visible = <KoreaMapFeature>[];
+    final pathsByFeature = <KoreaMapFeature, List<Path>>{};
+
+    for (final feat in dataset.features) {
+      if (hasFocus && feat.sido != focusSido) continue;
+      if (isEmdFocused && !_matchesFocusSigungu(feat, focusSigungu)) continue;
+      visible.add(feat);
+      final paths = <Path>[];
+      for (final ring in feat.rings) {
+        final path = Path();
+        if (ring.isNotEmpty) {
+          final p0 = proj.project(ring[0].dx, ring[0].dy);
+          path.moveTo(p0.dx, p0.dy);
+          for (var i = 1; i < ring.length; i++) {
+            final p = proj.project(ring[i].dx, ring[i].dy);
+            path.lineTo(p.dx, p.dy);
+          }
+          path.close();
+        }
+        paths.add(path);
+      }
+      pathsByFeature[feat] = paths;
+    }
+
+    if (_cache.length >= 6) {
+      _cache.remove(_cache.keys.first);
+    }
+    final built = _CachedMapGeometry(
+      proj: proj,
+      visibleFeatures: visible,
+      pathsByFeature: pathsByFeature,
+    );
+    _cache[key] = built;
+    return built;
+  }
+}
+
 class _KoreaMapPainter extends CustomPainter {
   _KoreaMapPainter({
     required this.dataset,
@@ -940,14 +1067,18 @@ class _KoreaMapPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.clipRect(Offset.zero & size);
-    final proj = _GeoProjection.fit(
+    final geom = _MapGeometryCache.getOrBuild(
       dataset: dataset,
       size: size,
       focusSido: focusSido,
       focusSigungu: focusSigungu,
     );
+    final proj = geom.proj;
     final hasFocus = focusSido != null && focusSido!.isNotEmpty && focusSido != '전체';
     final isEmdFocused = dataset.level == 'emd' && focusSigungu != null && focusSigungu!.isNotEmpty;
+    final normIndex = _buildNormalizedValueIndex(valuesByRegion);
+    final valByFeat = <KoreaMapFeature, double>{};
+    final selectedSet = <KoreaMapFeature>{};
 
     final fillPaint = Paint()..style = PaintingStyle.fill;
     final strokePaint = Paint()
@@ -957,18 +1088,16 @@ class _KoreaMapPainter extends CustomPainter {
     final selectedFeats = <KoreaMapFeature>[];
     KoreaMapFeature? hoveredFeat;
 
-    // 1) Base polygons pass — render standalone focused region without gray neighbor clutter
-    for (final feat in dataset.features) {
-      if (hasFocus && feat.sido != focusSido) {
-        continue;
+    // 1) Base polygons pass — reuse cached projected Paths
+    for (final feat in geom.visibleFeatures) {
+      if (_matchesSelectedRegion(feat, selectedRegion)) {
+        selectedFeats.add(feat);
+        selectedSet.add(feat);
       }
-      if (isEmdFocused && !_matchesFocusSigungu(feat, focusSigungu)) {
-        continue;
-      }
-      if (_matchesSelectedRegion(feat, selectedRegion)) selectedFeats.add(feat);
       if (feat.fullName == hoveredRegion) hoveredFeat = feat;
 
-      final val = _lookupFeatureValue(feat, valuesByRegion);
+      final val = _lookupFeatureValueFast(feat, valuesByRegion, normIndex);
+      valByFeat[feat] = val;
       fillPaint.color = _choroplethColorForValue(val, maxValue);
 
       strokePaint
@@ -977,22 +1106,22 @@ class _KoreaMapPainter extends CustomPainter {
             ? 1.15
             : (isEmdFocused ? 1.05 : (hasFocus ? 1.0 : 0.45));
 
-      for (final ring in feat.rings) {
-        final path = _buildPath(ring, proj);
+      final paths = geom.pathsByFeature[feat] ?? const <Path>[];
+      for (final path in paths) {
         canvas.drawPath(path, fillPaint);
         canvas.drawPath(path, strokePaint);
       }
     }
 
     // 2) Hovered highlight
-    if (hoveredFeat != null && !selectedFeats.contains(hoveredFeat)) {
+    if (hoveredFeat != null && !selectedSet.contains(hoveredFeat)) {
       final hPaint = Paint()
         ..style = PaintingStyle.stroke
         ..color = const Color(0xff14451f)
         ..strokeWidth = 1.8
         ..strokeJoin = StrokeJoin.round;
-      for (final ring in hoveredFeat.rings) {
-        canvas.drawPath(_buildPath(ring, proj), hPaint);
+      for (final path in geom.pathsByFeature[hoveredFeat] ?? const <Path>[]) {
+        canvas.drawPath(path, hPaint);
       }
     }
 
@@ -1004,30 +1133,25 @@ class _KoreaMapPainter extends CustomPainter {
         ..strokeWidth = 2.2
         ..strokeJoin = StrokeJoin.round;
       for (final sf in selectedFeats) {
-        for (final ring in sf.rings) {
-          canvas.drawPath(_buildPath(ring, proj), sPaint);
+        for (final path in geom.pathsByFeature[sf] ?? const <Path>[]) {
+          canvas.drawPath(path, sPaint);
         }
       }
     }
 
     // 4) Non-overlapping concise region labels
     final placedRects = <Rect>[];
-    final labelCandidates = dataset.features.where((f) {
-      if (hasFocus && f.sido != focusSido) return false;
-      if (isEmdFocused) {
-        return _matchesFocusSigungu(f, focusSigungu);
-      }
-      if (dataset.level == 'sido') return true;
-      final val = _lookupFeatureValue(f, valuesByRegion);
-      return hasFocus || _matchesSelectedRegion(f, selectedRegion) || val > 0;
+    final labelCandidates = geom.visibleFeatures.where((f) {
+      if (dataset.level == 'sido' || isEmdFocused) return true;
+      return hasFocus || selectedSet.contains(f) || (valByFeat[f] ?? 0.0) > 0;
     }).toList();
 
     labelCandidates.sort((a, b) {
-      final aSel = _matchesSelectedRegion(a, selectedRegion);
-      final bSel = _matchesSelectedRegion(b, selectedRegion);
+      final aSel = selectedSet.contains(a);
+      final bSel = selectedSet.contains(b);
       if (aSel != bSel) return aSel ? -1 : 1;
-      final va = _lookupFeatureValue(a, valuesByRegion);
-      final vb = _lookupFeatureValue(b, valuesByRegion);
+      final va = valByFeat[a] ?? 0.0;
+      final vb = valByFeat[b] ?? 0.0;
       return vb.compareTo(va);
     });
 
@@ -1037,13 +1161,13 @@ class _KoreaMapPainter extends CustomPainter {
     var drawnCount = 0;
 
     for (final feat in labelCandidates) {
-      final isSelected = _matchesSelectedRegion(feat, selectedRegion);
+      final isSelected = selectedSet.contains(feat);
       if (drawnCount >= maxLabels && !isSelected) continue;
       final pt = proj.project(feat.labelPos.dx, feat.labelPos.dy);
       if (pt.dx < 6 || pt.dx > size.width - 6 || pt.dy < 6 || pt.dy > size.height - 6) {
         continue;
       }
-      final val = _lookupFeatureValue(feat, valuesByRegion);
+      final val = valByFeat[feat] ?? 0.0;
       final darkBg = maxValue > 0 && math.sqrt((val / maxValue).clamp(0.0, 1.0)) > 0.55;
       final text = dataset.level == 'sido' ? _shortSidoLabel(feat.sido) : feat.name;
 
@@ -1075,6 +1199,7 @@ class _KoreaMapPainter extends CustomPainter {
         height: tp.height + 3,
       );
       if (!isSelected && placedRects.any((r) => r.overlaps(rect))) {
+        tp.dispose();
         continue;
       }
       placedRects.add(rect);
@@ -1085,21 +1210,9 @@ class _KoreaMapPainter extends CustomPainter {
         );
       }
       tp.paint(canvas, Offset(pt.dx - tp.width * 0.5, pt.dy - tp.height * 0.5));
+      tp.dispose();
       drawnCount++;
     }
-  }
-
-  Path _buildPath(List<Offset> ring, _GeoProjection proj) {
-    final path = Path();
-    if (ring.isEmpty) return path;
-    final p0 = proj.project(ring[0].dx, ring[0].dy);
-    path.moveTo(p0.dx, p0.dy);
-    for (var i = 1; i < ring.length; i++) {
-      final p = proj.project(ring[i].dx, ring[i].dy);
-      path.lineTo(p.dx, p.dy);
-    }
-    path.close();
-    return path;
   }
 
   @override
@@ -1209,14 +1322,18 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
   Map<String, dynamic>? _data;
   bool _initialFetched = false;
   final Map<String, Map<String, dynamic>> _responseCache = <String, Map<String, dynamic>>{};
+  Map<String, dynamic>? _memoDataRef;
+  String _memoMetric = '';
+  List<Map<String, dynamic>> _memoItems = const [];
+  Map<String, double> _memoValuesByRegion = const {};
   late final ProductionStatsSnapshotRepository _snapshotRepo;
   late final ProductionMapDiskCache _diskCache;
 
   @override
   void initState() {
     super.initState();
-    _snapshotRepo = widget.snapshotRepo ?? ProductionStatsSnapshotRepository();
-    _diskCache = widget.diskCache ?? ProductionMapDiskCache();
+    _snapshotRepo = widget.snapshotRepo ?? ProductionStatsSnapshotRepository.shared;
+    _diskCache = widget.diskCache ?? ProductionMapDiskCache.shared;
     _loadMapAssets();
     _initInitialFetch();
   }
@@ -1253,10 +1370,15 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
   Future<void> _loadMapAssets() async {
     try {
       final sido = await KoreaMapDataset.loadAsset(widget.sidoAssetPath);
-      final sigungu = await KoreaMapDataset.loadAsset(widget.sigunguAssetPath);
       if (mounted) {
         setState(() {
           _sidoMap = sido;
+          _assetError = '';
+        });
+      }
+      final sigungu = await KoreaMapDataset.loadAsset(widget.sigunguAssetPath);
+      if (mounted) {
+        setState(() {
           _sigunguMap = sigungu;
           _assetError = '';
         });
@@ -1596,24 +1718,31 @@ class _FarmFinderProductionMapPanelState extends State<FarmFinderProductionMapPa
 
   @override
   Widget build(BuildContext context) {
-    final items = (_data?['items'] as List? ?? const [])
-        .whereType<Map>()
-        .map((m) => Map<String, dynamic>.from(m))
-        .toList();
     final hasFarms = _data?['hasFarms'] == true;
     final useFarms = _metric == 'farms' && hasFarms;
     final unitLabel = useFarms ? '가구' : 'ha';
     final decimals = useFarms ? 0 : 0;
 
-    final valuesByRegion = <String, double>{};
-    for (final it in items) {
-      final key = (it['regionKey'] ?? '').toString();
-      if (key.isEmpty) continue;
-      final v = useFarms
-          ? ((it['farms'] as num?)?.toDouble() ?? 0.0)
-          : ((it['areaHa'] as num?)?.toDouble() ?? 0.0);
-      valuesByRegion[key] = v;
+    if (!identical(_memoDataRef, _data) || _memoMetric != (useFarms ? 'farms' : 'area')) {
+      _memoDataRef = _data;
+      _memoMetric = useFarms ? 'farms' : 'area';
+      _memoItems = (_data?['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList(growable: false);
+      final nextVals = <String, double>{};
+      for (final it in _memoItems) {
+        final key = (it['regionKey'] ?? '').toString();
+        if (key.isEmpty) continue;
+        final v = useFarms
+            ? ((it['farms'] as num?)?.toDouble() ?? 0.0)
+            : ((it['areaHa'] as num?)?.toDouble() ?? 0.0);
+        nextVals[key] = v;
+      }
+      _memoValuesByRegion = nextVals;
     }
+    final items = _memoItems;
+    final valuesByRegion = _memoValuesByRegion;
 
     final activeDataset = _level == 'emd'
         ? (_loadingEmdAsset ? null : _emdMapsBySido[_sidoFilter])

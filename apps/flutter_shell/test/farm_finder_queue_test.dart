@@ -939,6 +939,82 @@ void main() {
     expect(cands.length, 1);
     expect((cands.first as Map)['roadAddress'], '강원특별자치도 홍천군 서석면 구룡령로 12');
   });
+
+  test('restoreHistory(awaitRemoteSync: false) exposes local items immediately and elapsedTick isolates timer ticks', () async {
+    final remoteGate = Completer<Map<String, dynamic>>();
+    final traceGate = Completer<Map<String, dynamic>>();
+    final client = _QueueTestClient()..token = 'f' * 64;
+    client.handler = (action, params) async {
+      if (action == 'farmfinder.history.list') return remoteGate.future;
+      if (action == 'farmfinder.trace') return traceGate.future;
+      return {};
+    };
+    final store = MemoryFarmFinderHistoryStore();
+    await store.save([
+      {
+        'id': 'local-fast-1',
+        'type': 'discover',
+        'title': '강원 홍천 · 가지',
+        'params': {'region': '강원 홍천군', 'cropItem': '가지'},
+        'status': 'done',
+        'createdAt': DateTime.now().toIso8601String(),
+        'result': {'overviewSummary': '로컬 캐시 결과', 'leaders': const []},
+      },
+    ]);
+
+    final queue = FarmFinderQueueController(
+      client: client,
+      onAuthError: (_) async {},
+      cooldown: Duration.zero,
+      skipCooldown: Duration.zero,
+      pollInterval: const Duration(hours: 1),
+      tickInterval: const Duration(milliseconds: 60),
+      enableRemoteSync: true,
+      historyStore: store,
+    );
+    addTearDown(queue.dispose);
+
+    // Local history is immediately restored even while remote history.list is still pending
+    await queue.restoreHistory(awaitRemoteSync: false);
+    expect(queue.items.length, 1);
+    expect(queue.items.first.id, 'local-fast-1');
+
+    // Release remote sync with an additional item
+    remoteGate.complete({
+      'items': [
+        {
+          'id': 'remote-2',
+          'type': 'discover',
+          'title': '강원 춘천 · 가지',
+          'params': {'region': '강원 춘천시', 'cropItem': '가지'},
+          'status': 'done',
+          'createdAt': DateTime.now().toIso8601String(),
+          'result': {'overviewSummary': '원격 동기화 결과', 'leaders': const []},
+        },
+      ],
+      'deletedIds': const [],
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(queue.items.any((it) => it.id == 'remote-2'), isTrue);
+
+    // Timer ticks bump elapsedTick without triggering full ChangeNotifier rebuilds
+    queue.enqueue(
+      type: FarmFinderJobType.trace,
+      title: '홍천 · 구만리작목반',
+      params: {'region': '강원 홍천군', 'cropGroupName': '구만리작목반'},
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    var mainNotifies = 0;
+    var tickNotifies = 0;
+    queue.addListener(() => mainNotifies++);
+    queue.elapsedTick.addListener(() => tickNotifies++);
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    expect(tickNotifies, greaterThanOrEqualTo(2));
+    expect(mainNotifies, 0);
+
+    traceGate.complete({'summary': '완료', 'candidates': const [], 'fromCache': true});
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+  });
 }
 
 class _FakeKeepAlive implements BackgroundSearchKeepAlive {
