@@ -23,8 +23,8 @@ Duration _timeoutForAction(String action) {
   if (_kLongFarmFinderActions.contains(action)) {
     return const Duration(seconds: 180);
   }
-  if (action.startsWith('farmfinder.')) {
-    return const Duration(seconds: 25);
+  if (action == 'farmfinder.progress') {
+    return const Duration(seconds: 20);
   }
   return const Duration(seconds: 45);
 }

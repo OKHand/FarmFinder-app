@@ -95,7 +95,13 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
 
   String _userCacheKey(AppsScriptPlatformClient client) => '${client.storageKey}.user';
 
-  Future<void> _saveCachedUser(AppsScriptPlatformClient client, Map<String, dynamic> user) async {
+  Future<void> _saveCachedUser(
+    AppsScriptPlatformClient client,
+    Map<String, dynamic> user, {
+    String? expectedToken,
+  }) async {
+    if (expectedToken != null && client.token != expectedToken) return;
+    if (client.token == null) return;
     try {
       await _vault.write(_userCacheKey(client), jsonEncode(user));
     } catch (_) {}
@@ -134,9 +140,10 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
         _vault.read(client.storageKey),
         _readCachedUser(client),
       ]);
-      client.token = results[0] as String?;
+      final savedToken = results[0] as String?;
+      client.token = savedToken;
       final cachedUser = results[1] as Map<String, dynamic>?;
-      if (client.token != null) {
+      if (savedToken != null) {
         if (cachedUser != null) {
           if (mounted) {
             setState(() {
@@ -144,12 +151,12 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
               _busy = false;
             });
           }
-          unawaited(_refreshUser(force: true));
+          unawaited(_refreshUser(force: true, silentNetworkError: true));
           return;
         }
         final user = await client.me();
         _lastAuthRefreshAt = DateTime.now();
-        unawaited(_saveCachedUser(client, user));
+        unawaited(_saveCachedUser(client, user, expectedToken: savedToken));
         if (mounted) {
           setState(() => _user = user);
         }
@@ -256,8 +263,9 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
         return;
       }
       if (user != null) {
-        await _vault.write(_client!.storageKey, _client!.token!);
-        unawaited(_saveCachedUser(_client!, user));
+        final newToken = _client!.token!;
+        await _vault.write(_client!.storageKey, newToken);
+        unawaited(_saveCachedUser(_client!, user, expectedToken: newToken));
         _lastAuthRefreshAt = DateTime.now();
         _timer?.cancel();
         setState(() {
@@ -290,12 +298,12 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
       if (_attempt != null) {
         _poll();
       } else if (_user != null) {
-        _refreshUser();
+        _refreshUser(silentNetworkError: true);
       }
     }
   }
 
-  Future<void> _refreshUser({bool force = false}) async {
+  Future<void> _refreshUser({bool force = false, bool silentNetworkError = false}) async {
     final client = _client;
     if (client == null) return;
     final token = client.token;
@@ -308,15 +316,24 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
     try {
       final user = await client.me();
       _lastAuthRefreshAt = DateTime.now();
-      unawaited(_saveCachedUser(client, user));
+      unawaited(_saveCachedUser(client, user, expectedToken: token));
       if (mounted && token == client.token) {
-        if (jsonEncode(_user) != jsonEncode(user)) {
-          setState(() => _user = user);
+        final userChanged = jsonEncode(_user) != jsonEncode(user);
+        if (userChanged || _error.isNotEmpty) {
+          setState(() {
+            _user = user;
+            _error = '';
+          });
         }
       }
     } catch (error) {
       if (token == client.token) {
-        await _handle(error);
+        final isAuthRevoked = error is PlatformAuthFailure &&
+            const {'AUTH_REQUIRED', 'SESSION_EXPIRED', 'ACCESS_DENIED', 'IDENTITY_CHANGED'}
+                .contains(error.code);
+        if (isAuthRevoked || !silentNetworkError || _user == null) {
+          await _handle(error);
+        }
       }
     }
   }
@@ -613,7 +630,7 @@ class _FarmFinderAuthHomeState extends State<_FarmFinderAuthHome>
                   constraints: const BoxConstraints(minWidth: 36, minHeight: 32),
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   tooltip: '계정·권한 새로 확인',
-                  onPressed: _refreshUser,
+                  onPressed: () => _refreshUser(force: true),
                   icon: const Icon(Icons.refresh, size: 20),
                 ),
                 IconButton(

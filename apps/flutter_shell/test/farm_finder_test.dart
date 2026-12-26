@@ -1787,7 +1787,81 @@ void main() {
     expect(capturedDiagParams, isEmpty);
     expect(find.text('시트 · 정상'), findsOneWidget);
   });
+
+  testWidgets('FarmFinderPage displays local history immediately and updates card when newer remote item syncs',
+      (tester) async {
+    final remoteGate = Completer<Map<String, dynamic>>();
+    final client = _FakeClient()..token = 'a' * 64;
+    addTearDown(client.close);
+    client.callOverride = (action, params) async {
+      if (action == 'farmfinder.history.list') {
+        return remoteGate.future;
+      }
+      return const {};
+    };
+
+    final store = MemoryFarmFinderHistoryStore();
+    await store.save([
+      {
+        'id': 'local-older',
+        'type': 'discover',
+        'title': '강원 홍천 · 가지',
+        'params': {'region': '강원 홍천군', 'cropItem': '가지'},
+        'status': 'done',
+        'createdAt': '2026-12-20T01:00:00Z',
+        'completedAtMs': 1766192400000,
+        'result': {
+          'overviewSummary': '이전 로컬 요약',
+          'leaders': [
+            {'cropGroupName': '홍천예전작목반', 'representative': '김예전', 'subRegion': '강원 홍천군'},
+          ],
+        },
+      },
+    ]);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          canWrite: true,
+          canManage: true,
+          onAuthError: (_) async {},
+          historyStore: store,
+          queueCooldown: Duration.zero,
+          queueSkipCooldown: Duration.zero,
+        ),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Local cached result renders immediately while remote sync is still pending
+    expect(find.textContaining('홍천예전작목반'), findsOneWidget);
+
+    // Remote sync arrives with a newer search from another device
+    remoteGate.complete({
+      'items': [
+        {
+          'id': 'remote-newer',
+          'type': 'discover',
+          'title': '강원 춘천 · 가지',
+          'params': {'region': '강원 춘천시', 'cropItem': '가지'},
+          'status': 'done',
+          'createdAt': '2026-12-25T05:00:00Z',
+          'completedAtMs': 1766638800000,
+          'result': {
+            'overviewSummary': '다른 기기 최신 요약',
+            'leaders': [
+              {'cropGroupName': '춘천최신공선회', 'representative': '박최신', 'subRegion': '강원 춘천시'},
+            ],
+          },
+        },
+      ],
+      'deletedIds': const [],
+    });
+    await tester.pumpAndSettle();
+
+    // Displayed result card automatically updates to the newer synced item
+    expect(find.textContaining('춘천최신공선회'), findsOneWidget);
+  });
 }
-
-
-

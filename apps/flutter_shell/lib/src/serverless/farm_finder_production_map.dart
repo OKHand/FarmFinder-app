@@ -282,7 +282,7 @@ class KoreaMapDataset {
       final cached = _assetCache[assetPath];
       if (cached != null) return cached;
     }
-    final text = await (bundle ?? rootBundle).loadString(assetPath);
+    final text = await (bundle ?? rootBundle).loadString(assetPath, cache: false);
     final dataset = text.length >= 64 * 1024
         ? await compute(_parseKoreaMapDatasetText, text)
         : _parseKoreaMapDatasetText(text);
@@ -864,7 +864,7 @@ Map<String, double> _buildNormalizedValueIndex(Map<String, double> valuesByRegio
   if (valuesByRegion.isEmpty) return const <String, double>{};
   final idx = <String, double>{};
   valuesByRegion.forEach((k, v) {
-    idx[_normalizeRegionMatchKey(k)] = v;
+    idx.putIfAbsent(_normalizeRegionMatchKey(k), () => v);
   });
   return idx;
 }

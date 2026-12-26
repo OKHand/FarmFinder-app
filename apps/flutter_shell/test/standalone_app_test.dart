@@ -224,6 +224,65 @@ void main() {
     expect(vault.store.containsKey(client.storageKey), isFalse);
     expect(vault.store.containsKey('${client.storageKey}.user'), isFalse);
   });
+
+  testWidgets('transient offline background refresh keeps workspace clean and manual refresh bypasses 60s throttle',
+      (tester) async {
+    final baseClient = _StubClient(role: 'member');
+    var meCalls = 0;
+    var failNext = true;
+    final client = _ProgrammableMeClient(baseClient, () async {
+      meCalls++;
+      if (failNext) {
+        throw PlatformAuthFailure('CONNECTION_FAILED', '인터넷 연결을 확인하고 다시 시도해 주세요.');
+      }
+      return {
+        'user': {
+          'email': 'member@hangyeolseed.com',
+          'name': '테스트 직원',
+          'role': 'admin',
+          'active': true,
+          'permissions': ['erp.read', 'records.writeOwn', 'staff.manage'],
+        },
+      };
+    });
+    final vault = _MemoryVault()
+      ..store[client.storageKey] = 'e' * 64
+      ..store['${client.storageKey}.user'] = jsonEncode({
+        'email': 'member@hangyeolseed.com',
+        'name': '테스트 직원',
+        'role': 'member',
+        'active': true,
+        'permissions': ['erp.read', 'records.writeOwn'],
+      });
+
+    await tester.pumpWidget(
+      FarmFinderApp(
+        apiUrl: client.url.toString(),
+        client: client,
+        vault: vault,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Background offline refresh failure on optimistic cached session does not stick a red error banner
+    expect(meCalls, 1);
+    expect(find.text('member@hangyeolseed.com · 직원'), findsOneWidget);
+    expect(find.text('인터넷 연결을 확인하고 다시 시도해 주세요.'), findsNothing);
+
+    // Manual toolbar refresh while still offline DOES show the error banner
+    await tester.tap(find.byTooltip('계정·권한 새로 확인'));
+    await tester.pumpAndSettle();
+    expect(meCalls, 2);
+    expect(find.text('인터넷 연결을 확인하고 다시 시도해 주세요.'), findsOneWidget);
+
+    // Network recovers: manual toolbar refresh within 60s bypasses throttle, updates role, and clears error banner
+    failNext = false;
+    await tester.tap(find.byTooltip('계정·권한 새로 확인'));
+    await tester.pumpAndSettle();
+    expect(meCalls, 3);
+    expect(find.text('member@hangyeolseed.com · 관리자'), findsOneWidget);
+    expect(find.text('인터넷 연결을 확인하고 다시 시도해 주세요.'), findsNothing);
+  });
 }
 
 class _DelayedMeClient extends AppsScriptPlatformClient {
@@ -242,3 +301,18 @@ class _DelayedMeClient extends AppsScriptPlatformClient {
   }
 }
 
+class _ProgrammableMeClient extends AppsScriptPlatformClient {
+  _ProgrammableMeClient(this._delegate, this._onMe) : super(_delegate.url);
+  final _StubClient _delegate;
+  final Future<Map<String, dynamic>> Function() _onMe;
+
+  @override
+  Future<Map<String, dynamic>> call(
+    String action, {
+    Map<String, dynamic>? params,
+    bool authenticated = true,
+  }) {
+    if (action == 'auth.me') return _onMe();
+    return _delegate.call(action, params: params, authenticated: authenticated);
+  }
+}

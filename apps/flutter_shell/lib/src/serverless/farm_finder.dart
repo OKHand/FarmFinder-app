@@ -464,8 +464,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     }
   }
 
-  void _applyLatestRestoredResults() {
-    if (!mounted) return;
+  ({FarmFinderQueueItem? disc, FarmFinderQueueItem? trace}) _latestCompletedHistoryItems() {
     FarmFinderQueueItem? latestDisc;
     FarmFinderQueueItem? latestTrace;
     for (final it in _queue.items.reversed) {
@@ -475,13 +474,20 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         } else if (it.type == FarmFinderJobType.trace && latestTrace == null) {
           latestTrace = it;
         }
+        if (latestDisc != null && latestTrace != null) break;
       }
     }
-    if (_discResult == null && latestDisc != null) {
-      _applyDiscoverResult(latestDisc);
+    return (disc: latestDisc, trace: latestTrace);
+  }
+
+  void _applyLatestRestoredResults() {
+    if (!mounted) return;
+    final latest = _latestCompletedHistoryItems();
+    if (_discResult == null && latest.disc != null) {
+      _applyDiscoverResult(latest.disc!);
     }
-    if (_traceResult == null && latestTrace != null) {
-      _applyTraceResult(latestTrace);
+    if (_traceResult == null && latest.trace != null) {
+      _applyTraceResult(latest.trace!);
     }
   }
 
@@ -489,10 +495,37 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     await _queue.restoreHistory(awaitRemoteSync: false);
     _applyLatestRestoredResults();
     if (!mounted || !_queue.enableRemoteSync || widget.client.token == null) return;
+    final initialDiscId = _selectedDiscJobId;
+    final initialTraceId = _selectedTraceJobId;
     unawaited(
       _queue.syncFromRemote(force: true).then((_) {
-        if (mounted && (_discResult == null || _traceResult == null)) {
-          _applyLatestRestoredResults();
+        if (!mounted || _queue.isBusy) return;
+        final latest = _latestCompletedHistoryItems();
+        if (_selectedDiscJobId == initialDiscId) {
+          if (latest.disc != null &&
+              (latest.disc!.id != _selectedDiscJobId ||
+                  !identical(_discResult, latest.disc!.result))) {
+            _applyDiscoverResult(latest.disc!);
+          } else if (latest.disc == null && _discResult != null) {
+            _clearLeaderMemos();
+            setState(() {
+              _discResult = null;
+              _selectedDiscJobId = null;
+            });
+          }
+        }
+        if (_selectedTraceJobId == initialTraceId) {
+          if (latest.trace != null &&
+              (latest.trace!.id != _selectedTraceJobId ||
+                  !identical(_traceResult, latest.trace!.result))) {
+            _applyTraceResult(latest.trace!);
+          } else if (latest.trace == null && _traceResult != null) {
+            _clearTraceDrafts();
+            setState(() {
+              _traceResult = null;
+              _selectedTraceJobId = null;
+            });
+          }
         }
       }),
     );
